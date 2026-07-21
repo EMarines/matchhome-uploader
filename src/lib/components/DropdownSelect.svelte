@@ -29,7 +29,7 @@
     isOpen = false;
   }
 
-  let selectedLabel = $derived(options.find((/** @type {any} */ o) => o.value === value)?.label || placeholder);
+  let selectedLabel = $derived(options.find((/** @type {any} */ o) => `${o.value}` === `${value}`)?.label || placeholder);
 </script>
 
 <svelte:window onclick={handleClickOutside} />

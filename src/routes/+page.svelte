@@ -1,16 +1,29 @@
 <script>
-  import { db, storage, auth } from '$lib/firebase/client';
-  import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
-  import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-  import { signInWithEmailAndPassword, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-  import ImageUploader from '$lib/components/ImageUploader.svelte';
-  import DropdownSelect from '$lib/components/DropdownSelect.svelte';
+  import { db, storage, auth } from "$lib/firebase/client";
+  import {
+    collection,
+    addDoc,
+    serverTimestamp,
+    query,
+    where,
+    getDocs,
+  } from "firebase/firestore";
+  import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
+  import {
+    signInWithEmailAndPassword,
+    onAuthStateChanged,
+    signOut,
+    GoogleAuthProvider,
+    signInWithPopup,
+  } from "firebase/auth";
+  import ImageUploader from "$lib/components/ImageUploader.svelte";
+  import DropdownSelect from "$lib/components/DropdownSelect.svelte";
 
   /** @type {import('firebase/auth').User | null} */ let user = $state(null);
   let isCheckingAuth = $state(true);
 
-  let loginEmail = $state('');
-  let loginPassword = $state('');
+  let loginEmail = $state("");
+  let loginPassword = $state("");
   let isLoggingIn = $state(false);
   /** @type {string | null} */ let loginError = $state(null);
 
@@ -33,9 +46,9 @@
     loginError = null;
     try {
       await signInWithEmailAndPassword(auth, loginEmail, loginPassword);
-    } catch(err) {
+    } catch (err) {
       const error = /** @type {Error} */ (err);
-      loginError = 'Error al iniciar sesión: ' + error.message;
+      loginError = "Error al iniciar sesión: " + error.message;
     } finally {
       isLoggingIn = false;
     }
@@ -47,9 +60,9 @@
     try {
       const provider = new GoogleAuthProvider();
       await signInWithPopup(auth, provider);
-    } catch(err) {
+    } catch (err) {
       const error = /** @type {Error} */ (err);
-      loginError = 'Error con Google: ' + error.message;
+      loginError = "Error con Google: " + error.message;
     } finally {
       isLoggingIn = false;
     }
@@ -68,175 +81,190 @@
   /** @type {Record<string, any>} */ const formData = $state({});
 
   const formSchema = {
-    "fields": [
+    fields: [
       {
-        "name": "tipoOperacion",
-        "label": "Tipo de operación",
-        "type": "radio",
-        "options": [
-          { "label": "Venta", "value": "Venta" },
-          { "label": "Renta", "value": "Renta" }
-        ]
+        name: "tipoOperacion",
+        label: "Tipo de operación",
+        type: "radio",
+        options: [
+          { label: "Venta", value: "Venta" },
+          { label: "Renta", value: "Renta" },
+        ],
       },
       {
-        "name": "tipoPropiedad",
-        "label": "Tipo de propiedad",
-        "type": "radio",
-        "options": [
-          { "label": "Casa", "value": "Casa" },
-          { "label": "Departamento", "value": "Departamento" },
-          { "label": "Terreno", "value": "Terreno" },
-          { "label": "Local Comercial", "value": "Local Comercial" },
-          { "label": "Oficina", "value": "Oficina" },
-          { "label": "Bodega", "value": "Bodega" },
-          { "label": "Edificio", "value": "Edificio" },
-          { "label": "Casa de Campo", "value": "Casa de Campo" },
-          { "label": "Rancho", "value": "Rancho" },
-          { "label": "Huerta", "value": "Huerta" }
-        ]
+        name: "tipoPropiedad",
+        label: "Tipo de propiedad",
+        type: "radio",
+        options: [
+          { label: "Casa", value: "Casa" },
+          { label: "Departamento", value: "Departamento" },
+          { label: "Terreno", value: "Terreno" },
+          { label: "Local Comercial", value: "Local Comercial" },
+          { label: "Oficina", value: "Oficina" },
+          { label: "Bodega", value: "Bodega" },
+          { label: "Edificio", value: "Edificio" },
+          { label: "Casa de Campo", value: "Casa de Campo" },
+          { label: "Rancho", value: "Rancho" },
+          { label: "Huerta", value: "Huerta" },
+        ],
       },
       {
-        "name": "recamaras",
-        "label": "Recámaras",
-        "type": "radio",
-        "required": false,
-        "options": [
-          { "label": "1", "value": "1" },
-          { "label": "2", "value": "2" },
-          { "label": "3", "value": "3" },
-          { "label": "4", "value": "4" },
-          { "label": "5", "value": "5" },
-          { "label": "+", "value": "+" }
-        ]
+        name: "recamaras",
+        label: "Recámaras",
+        type: "radio",
+        required: false,
+        options: [
+          { label: "1", value: 1 },
+          { label: "2", value: 2 },
+          { label: "3", value: 3 },
+          { label: "4", value: 4 },
+          { label: "5", value: 5 },
+          { label: "+", value: 6 },
+        ],
       },
       {
-        "name": "banos",
-        "label": "Baños",
-        "type": "radio",
-        "required": false,
-        "options": [
-          { "label": "1", "value": "1" },
-          { "label": "2", "value": "2" },
-          { "label": "3", "value": "3" },
-          { "label": "4", "value": "4" },
-          { "label": "5", "value": "5" },
-          { "label": "+", "value": "+" }
-        ]
+        name: "banos",
+        label: "Baños",
+        type: "radio",
+        required: false,
+        options: [
+          { label: "1", value: 1 },
+          { label: "2", value: 2 },
+          { label: "3", value: 3 },
+          { label: "4", value: 4 },
+          { label: "5", value: 5 },
+          { label: "+", value: 6 },
+        ],
       },
       {
-        "name": "mediosBanos",
-        "label": "Medios baños",
-        "type": "radio",
-        "required": false,
-        "options": [
-          { "label": "1", "value": "1" },
-          { "label": "2", "value": "2" },
-          { "label": "3", "value": "3" },
-          { "label": "4", "value": "4" },
-          { "label": "5", "value": "5" },
-          { "label": "+", "value": "+" }
-        ]
+        name: "mediosBanos",
+        label: "Medios baños",
+        type: "radio",
+        required: false,
+        options: [
+          { label: "1", value: 1 },
+          { label: "2", value: 2 },
+          { label: "3", value: 3 },
+          { label: "4", value: 4 },
+          { label: "5", value: 5 },
+          { label: "+", value: 6 },
+        ],
       },
       {
-        "name": "estacionamientos",
-        "label": "Estacionamientos",
-        "type": "radio",
-        "required": false,
-        "options": [
-          { "label": "1", "value": "1" },
-          { "label": "2", "value": "2" },
-          { "label": "3", "value": "3" },
-          { "label": "4", "value": "4" },
-          { "label": "5", "value": "5" },
-          { "label": "+", "value": "+" }
-        ]
+        name: "estacionamientos",
+        label: "Estacionamientos",
+        type: "radio",
+        required: false,
+        options: [
+          { label: "1", value: 1 },
+          { label: "2", value: 2 },
+          { label: "3", value: 3 },
+          { label: "4", value: 4 },
+          { label: "5", value: 5 },
+          { label: "+", value: 6 },
+        ],
       },
       {
-        "name": "construccion",
-        "label": "Construcción (m²)",
-        "type": "number",
-        "required": false
+        name: "construccion",
+        label: "Construcción (m²)",
+        type: "number",
+        required: false,
       },
       {
-        "name": "terreno",
-        "label": "Terreno (m²)",
-        "type": "number",
-        "required": false
+        name: "terreno",
+        label: "Terreno (m²)",
+        type: "number",
+        required: false,
       },
       {
-        "name": "anioConstruccion",
-        "label": "Año de construcción",
-        "type": "number",
-        "required": false
+        name: "anioConstruccion",
+        label: "Año de construcción",
+        type: "number",
+        required: false,
       },
       {
-        "name": "condicion",
-        "label": "Condición",
-        "type": "radio",
-        "required": false,
-        "options": [
-          { "label": "Excelente", "value": "Excelente" },
-          { "label": "Bueno", "value": "Bueno" },
-          { "label": "Regular", "value": "Regular" },
-          { "label": "Para remodelar", "value": "Para remodelar" }
-        ]
+        name: "precio",
+        label: "Precio",
+        type: "number",
+        required: false,
       },
       {
-        "name": "colonia",
-        "label": "Colonia",
-        "type": "text"
+        name: "condicion",
+        label: "Condición",
+        type: "radio",
+        required: false,
+        options: [
+          { label: "Excelente", value: "Excelente" },
+          { label: "Bueno", value: "Bueno" },
+          { label: "Regular", value: "Regular" },
+          { label: "Para remodelar", value: "Para remodelar" },
+        ],
       },
       {
-        "name": "codigoPostal",
-        "label": "Código postal",
-        "type": "text",
-        "required": false
+        name: "colonia",
+        label: "Colonia",
+        type: "text",
       },
       {
-        "name": "amenidades",
-        "label": "Amenidades",
-        "type": "checkbox",
-        "required": false,
-        "options": [
-          { "label": "Una planta", "value": "Una planta" },
-          { "label": "Recamara en planta baja", "value": "Recamara en planta baja" },
-          { "label": "Frente a parque", "value": "Frente a parque" },
-          { "label": "Fraccionamiento privado", "value": "Fraccionamiento privado" },
-          { "label": "Nueva", "value": "Nueva" },
-          { "label": "Lista para habitar", "value": "Lista para habitar" },
-          { "label": "Oportunidad", "value": "Oportunidad" },
-          { "label": "Alberca", "value": "Alberca" },
-          { "label": "Sobre Avenida Principal", "value": "Sobre Avenida Principal" },
-          { "label": "Patio amplio", "value": "Patio amplio" }
-        ]
+        name: "codigoPostal",
+        label: "Código postal",
+        type: "text",
+        required: false,
       },
       {
-        "name": "ubicacion",
-        "label": "Ubicación",
-        "type": "radio",
-        "options": [
-          { "label": "Norte", "value": "Norte" },
-          { "label": "Noroeste", "value": "Noroeste" },
-          { "label": "Noreste", "value": "Noreste" },
-          { "label": "Centronorte", "value": "Centronorte" },
-          { "label": "Centrosur", "value": "Centrosur" },
-          { "label": "Suroeste", "value": "Suroeste" },
-          { "label": "Sureste", "value": "Sureste" }
-        ]
+        name: "amenidades",
+        label: "Amenidades",
+        type: "checkbox",
+        required: false,
+        options: [
+          { label: "Una planta", value: "Una planta" },
+          {
+            label: "Recamara en planta baja",
+            value: "Recamara en planta baja",
+          },
+          { label: "Frente a parque", value: "Frente a parque" },
+          {
+            label: "Fraccionamiento privado",
+            value: "Fraccionamiento privado",
+          },
+          { label: "Nueva", value: "Nueva" },
+          { label: "Lista para habitar", value: "Lista para habitar" },
+          { label: "Oportunidad", value: "Oportunidad" },
+          { label: "Alberca", value: "Alberca" },
+          {
+            label: "Sobre Avenida Principal",
+            value: "Sobre Avenida Principal",
+          },
+          { label: "Patio amplio", value: "Patio amplio" },
+        ],
       },
       {
-        "name": "descripcion",
-        "label": "Descripción",
-        "type": "textarea",
-        "maxLength": 1500
+        name: "ubicacion",
+        label: "Ubicación",
+        type: "radio",
+        options: [
+          { label: "Norte", value: "Norte" },
+          { label: "Noroeste", value: "Noroeste" },
+          { label: "Noreste", value: "Noreste" },
+          { label: "Centronorte", value: "Centronorte" },
+          { label: "Centrosur", value: "Centrosur" },
+          { label: "Suroeste", value: "Suroeste" },
+          { label: "Sureste", value: "Sureste" },
+        ],
       },
       {
-        "name": "titulo",
-        "label": "Título",
-        "type": "text",
-        "maxLength": 70
-      }
-    ]
+        name: "descripcion",
+        label: "Descripción",
+        type: "textarea",
+        maxLength: 1500,
+      },
+      {
+        name: "titulo",
+        label: "Título",
+        type: "text",
+        maxLength: 70,
+      },
+    ],
   };
 
   // Initialize amenidades as an array
@@ -244,7 +272,7 @@
 
   /**
    * @param {string} field
-   * @param {string} optionValue
+   * @param {string | number} optionValue
    * @param {Event} event
    */
   function handleCheckboxChange(field, optionValue, event) {
@@ -253,21 +281,54 @@
       if (!formData[field]) formData[field] = [];
       formData[field] = [...formData[field], optionValue];
     } else {
-      formData[field] = formData[field].filter((/** @type {any} */ v) => v !== optionValue);
+      formData[field] = formData[field].filter(
+        (/** @type {any} */ v) => v !== optionValue,
+      );
     }
+  }
+
+  /**
+   * Genera una clave única con formato MH-XX1234.
+   * Verifica en Firestore que no exista antes de retornarla.
+   * @returns {Promise<string>}
+   */
+  async function generatePropertyKey() {
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const maxAttempts = 10;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const l1 = letters[Math.floor(Math.random() * letters.length)];
+      const l2 = letters[Math.floor(Math.random() * letters.length)];
+      const nums = String(Math.floor(Math.random() * 10000)).padStart(4, "0");
+      const key = `MH-${l1}${l2}${nums}`;
+
+      const q = query(
+        collection(db, "properties"),
+        where("clavePropiedad", "==", key),
+      );
+      const snap = await getDocs(q);
+
+      if (snap.empty) return key;
+    }
+
+    throw new Error("No se pudo generar una clave única. Intenta de nuevo.");
   }
 
   /** @param {Event} e */
   async function handleSubmit(e) {
     e.preventDefault();
     isSubmitting = true;
-    uploadStatus = 'Iniciando subida...';
+    uploadStatus = "Iniciando subida...";
     uploadError = null;
 
     try {
+      // Generar clave única de propiedad
+      uploadStatus = "Generando clave de propiedad...";
+      const clavePropiedad = await generatePropertyKey();
+
       const imageUrls = [];
       if (selectedImages.length > 0) {
-        uploadStatus = 'Subiendo imágenes a Firebase Storage...';
+        uploadStatus = "Subiendo imágenes a Firebase Storage...";
         for (const file of selectedImages) {
           const fileRef = ref(storage, `properties/${Date.now()}_${file.name}`);
           const snapshot = await uploadBytes(fileRef, file);
@@ -276,24 +337,27 @@
         }
       }
 
-      uploadStatus = 'Guardando datos de la propiedad...';
-      await addDoc(collection(db, 'properties'), {
+      uploadStatus = "Guardando datos de la propiedad...";
+      await addDoc(collection(db, "properties"), {
         ...formData,
+        clavePropiedad,
         images: imageUrls,
-        createdAt: serverTimestamp()
+        createdAt: serverTimestamp(),
       });
 
-      uploadStatus = '¡Propiedad subida exitosamente!';
+      uploadStatus = `¡Propiedad subida exitosamente! Clave: ${clavePropiedad}`;
       if (formElement) formElement.reset();
-      Object.keys(formData).forEach(k => formData[k] = undefined);
+      Object.keys(formData).forEach((k) => (formData[k] = undefined));
       formData.amenidades = [];
       selectedImages = [];
-      
-      setTimeout(() => { uploadStatus = null; }, 5000);
+
+      setTimeout(() => {
+        uploadStatus = null;
+      }, 8000);
     } catch (err) {
       console.error(err);
       const error = /** @type {Error} */ (err);
-      uploadError = 'Error: ' + error.message;
+      uploadError = "Error: " + error.message;
       uploadStatus = null;
     } finally {
       isSubmitting = false;
@@ -310,7 +374,11 @@
 {:else if !user}
   <div class="page-container" style="max-width: 500px;">
     <div class="header-section">
-      <img src="/logo.png" alt="MatchHome Properties Logo" class="header-logo" />
+      <img
+        src="/logo.png"
+        alt="MatchHome Properties Logo"
+        class="header-logo"
+      />
       <h1>Iniciar Sesión</h1>
       <p>Ingresa para poder subir propiedades.</p>
     </div>
@@ -321,27 +389,61 @@
           <label for="email">Correo electrónico</label>
           <input type="email" id="email" bind:value={loginEmail} required />
         </div>
-        
-        <div class="form-group" style="grid-template-columns: 1fr; margin-top: 1rem;">
+
+        <div
+          class="form-group"
+          style="grid-template-columns: 1fr; margin-top: 1rem;"
+        >
           <label for="password">Contraseña</label>
-          <input type="password" id="password" bind:value={loginPassword} required />
+          <input
+            type="password"
+            id="password"
+            bind:value={loginPassword}
+            required
+          />
         </div>
 
         {#if loginError}
           <div class="alert error">{loginError}</div>
         {/if}
 
-        <div class="submit-actions" style="flex-direction: column; gap: 1rem; align-items: stretch;">
+        <div
+          class="submit-actions"
+          style="flex-direction: column; gap: 1rem; align-items: stretch;"
+        >
           <button type="submit" class="btn-primary" disabled={isLoggingIn}>
-            {isLoggingIn ? 'Verificando...' : 'Entrar con Correo'}
+            {isLoggingIn ? "Verificando..." : "Entrar con Correo"}
           </button>
-          
-          <button type="button" class="btn-secondary" onclick={handleGoogleLogin} disabled={isLoggingIn} style="display: flex; align-items: center; justify-content: center; gap: 0.5rem; border: 1px solid var(--border-color); background: white; color: var(--text-primary); padding: 0.75rem 1.5rem; border-radius: 0.5rem; font-weight: 600;">
-            <svg viewBox="0 0 24 24" width="20" height="20" xmlns="http://www.w3.org/2000/svg">
-              <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
-              <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
-              <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
-              <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/>
+
+          <button
+            type="button"
+            class="btn-secondary"
+            onclick={handleGoogleLogin}
+            disabled={isLoggingIn}
+            style="display: flex; align-items: center; justify-content: center; gap: 0.5rem; border: 1px solid var(--border-color); background: white; color: var(--text-primary); padding: 0.75rem 1.5rem; border-radius: 0.5rem; font-weight: 600;"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                fill="#4285F4"
+              />
+              <path
+                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                fill="#34A853"
+              />
+              <path
+                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                fill="#FBBC05"
+              />
+              <path
+                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                fill="#EA4335"
+              />
             </svg>
             Entrar con Google
           </button>
@@ -350,89 +452,101 @@
     </div>
   </div>
 {:else}
-<div class="page-container">
-  <div class="header-section">
-    <img src="/logo.png" alt="MatchHome Properties Logo" class="header-logo" />
-    <h1>Publicar Nueva Propiedad</h1>
-    <p>Sube los detalles e imágenes de la propiedad para agregarla a la base de datos.</p>
-    <button type="button" class="btn-logout" onclick={handleLogout}>Cerrar Sesión</button>
+  <div class="page-container">
+    <div class="header-section">
+      <img
+        src="/logo.png"
+        alt="MatchHome Properties Logo"
+        class="header-logo"
+      />
+      <h1>Publicar Nueva Propiedad</h1>
+      <p>
+        Sube los detalles e imágenes de la propiedad para agregarla a la base de
+        datos.
+      </p>
+      <button type="button" class="btn-logout" onclick={handleLogout}
+        >Cerrar Sesión</button
+      >
+    </div>
+
+    <div class="form-wrapper glass">
+      <form bind:this={formElement} onsubmit={handleSubmit}>
+        <div class="form-grid">
+          {#each formSchema.fields as field}
+            <div
+              class="form-group"
+              class:full-width={field.type === "textarea" ||
+                field.type === "checkbox"}
+            >
+              <label for={field.name} class:required={field.required !== false}
+                >{field.label}</label
+              >
+
+              {#if field.type === "text" || field.type === "number"}
+                <input
+                  type={field.type}
+                  id={field.name}
+                  bind:value={formData[field.name]}
+                  maxlength={field.maxLength}
+                  placeholder={field.label}
+                  required={field.required !== false}
+                />
+              {:else if field.type === "textarea"}
+                <textarea
+                  id={field.name}
+                  bind:value={formData[field.name]}
+                  maxlength={field.maxLength}
+                  rows="4"
+                  placeholder={field.label}
+                  required={field.required !== false}
+                ></textarea>
+              {:else if field.type === "radio"}
+                <DropdownSelect
+                  options={field.options}
+                  bind:value={formData[field.name]}
+                  placeholder="Elige un(a) {field.label.toLowerCase()}"
+                  name={field.name}
+                  required={field.required !== false}
+                />
+              {:else if field.type === "checkbox"}
+                <div class="checkbox-group">
+                  {#each field.options as option}
+                    <label class="checkbox-label">
+                      <input
+                        type="checkbox"
+                        value={option.value}
+                        onchange={(e) =>
+                          handleCheckboxChange(field.name, option.value, e)}
+                      />
+                      <span>{option.label}</span>
+                    </label>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/each}
+        </div>
+
+        <div class="divider"></div>
+
+        <ImageUploader bind:files={selectedImages} />
+
+        {#if uploadError}
+          <div class="alert error">{uploadError}</div>
+        {/if}
+
+        {#if uploadStatus}
+          <div class="alert success">{uploadStatus}</div>
+        {/if}
+
+        <div class="submit-actions">
+          <button type="submit" class="btn-primary" disabled={isSubmitting}>
+            {isSubmitting ? "Subiendo..." : "Publicar Propiedad"}
+          </button>
+        </div>
+      </form>
+    </div>
   </div>
-
-  <div class="form-wrapper glass">
-    <form bind:this={formElement} onsubmit={handleSubmit}>
-      
-      <div class="form-grid">
-        {#each formSchema.fields as field}
-          <div class="form-group" class:full-width={field.type === 'textarea' || field.type === 'checkbox'}>
-            <label for={field.name} class:required={field.required !== false}>{field.label}</label>
-
-            {#if field.type === 'text' || field.type === 'number'}
-              <input 
-                type={field.type} 
-                id={field.name} 
-                bind:value={formData[field.name]} 
-                maxlength={field.maxLength}
-                placeholder={field.label}
-                required={field.required !== false}
-              />
-              
-            {:else if field.type === 'textarea'}
-              <textarea 
-                id={field.name} 
-                bind:value={formData[field.name]} 
-                maxlength={field.maxLength}
-                rows="4"
-                placeholder={field.label}
-                required={field.required !== false}
-              ></textarea>
-              
-            {:else if field.type === 'radio'}
-              <DropdownSelect 
-                options={field.options} 
-                bind:value={formData[field.name]} 
-                placeholder="Elige un(a) {field.label.toLowerCase()}" 
-                name={field.name} 
-                required={field.required !== false} 
-              />
-
-            {:else if field.type === 'checkbox'}
-              <div class="checkbox-group">
-                {#each field.options as option}
-                  <label class="checkbox-label">
-                    <input 
-                      type="checkbox" 
-                      value={option.value}
-                      onchange={(e) => handleCheckboxChange(field.name, option.value, e)}
-                    />
-                    <span>{option.label}</span>
-                  </label>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        {/each}
-      </div>
-
-      <div class="divider"></div>
-
-      <ImageUploader bind:files={selectedImages} />
-
-      {#if uploadError}
-        <div class="alert error">{uploadError}</div>
-      {/if}
-
-      {#if uploadStatus}
-        <div class="alert success">{uploadStatus}</div>
-      {/if}
-
-      <div class="submit-actions">
-        <button type="submit" class="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? 'Subiendo...' : 'Publicar Propiedad'}
-        </button>
-      </div>
-    </form>
-  </div>
-</div>
 {/if}
 
 <style>
@@ -477,7 +591,7 @@
     border-radius: 0.5rem;
     font-size: 0.9rem;
   }
-  
+
   .btn-logout:hover {
     background-color: rgba(239, 68, 68, 0.1);
     color: var(--error);
@@ -507,7 +621,7 @@
       align-items: center;
       gap: 2rem;
     }
-    
+
     .form-group.full-width {
       align-items: flex-start;
     }
@@ -524,7 +638,7 @@
     color: var(--error);
     margin-left: 4px;
   }
-  
+
   .checkbox-group {
     display: flex;
     flex-wrap: wrap;

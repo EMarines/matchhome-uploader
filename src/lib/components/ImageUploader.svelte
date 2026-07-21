@@ -3,6 +3,8 @@
   let { files = $bindable([]) } = $props();
   
   let isDragging = $state(false);
+  let dragOverIndex = $state(-1);
+  let draggingIndex = $state(-1);
 
   /** @param {DragEvent} e */
   function handleDragEnter(e) {
@@ -51,6 +53,46 @@
   function removeFile(index) {
     files = files.filter((_, i) => i !== index);
   }
+
+  // --- Drag to reorder ---
+
+  /** @param {DragEvent} e @param {number} index */
+  function handleItemDragStart(e, index) {
+    draggingIndex = index;
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(index));
+    }
+  }
+
+  /** @param {DragEvent} e @param {number} index */
+  function handleItemDragOver(e, index) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    if (index !== draggingIndex) {
+      dragOverIndex = index;
+    }
+  }
+
+  /** @param {DragEvent} e @param {number} index */
+  function handleItemDrop(e, index) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (draggingIndex !== -1 && draggingIndex !== index) {
+      const newFiles = [...files];
+      const [moved] = newFiles.splice(draggingIndex, 1);
+      newFiles.splice(index, 0, moved);
+      files = newFiles;
+    }
+    draggingIndex = -1;
+    dragOverIndex = -1;
+  }
+
+  function handleItemDragEnd() {
+    draggingIndex = -1;
+    dragOverIndex = -1;
+  }
 </script>
 
 <div class="uploader-container">
@@ -77,10 +119,30 @@
   </div>
 
   {#if files.length > 0}
+    <p class="reorder-hint">
+      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"></polyline><polyline points="19 9 22 12 19 15"></polyline><line x1="2" y1="12" x2="22" y2="12"></line></svg>
+      Arrastra las imágenes para reordenarlas
+    </p>
     <div class="preview-grid">
       {#each files as file, i}
-        <div class="preview-item">
-          <img src={URL.createObjectURL(file)} alt="Preview {i}" />
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="preview-item
+            {draggingIndex === i ? 'dragging-item' : ''}
+            {dragOverIndex === i && draggingIndex !== i ? 'drop-target' : ''}"
+          draggable="true"
+          ondragstart={(e) => handleItemDragStart(e, i)}
+          ondragover={(e) => handleItemDragOver(e, i)}
+          ondrop={(e) => handleItemDrop(e, i)}
+          ondragend={handleItemDragEnd}
+        >
+          <img src={URL.createObjectURL(file)} alt="Preview {i}" draggable="false" />
+          <div class="drag-handle" aria-hidden="true">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>
+          </div>
+          {#if i === 0}
+            <span class="badge-principal">Principal</span>
+          {/if}
           <button type="button" class="remove-btn" aria-label="Remover" onclick={() => removeFile(i)}>×</button>
         </div>
       {/each}
@@ -140,11 +202,22 @@
     background-color: rgba(79, 70, 229, 0.1);
   }
 
+  .reorder-hint {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    opacity: 0.7;
+    margin-top: 1rem;
+    margin-bottom: 0.25rem;
+  }
+
   .preview-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
     gap: 1rem;
-    margin-top: 1.5rem;
+    margin-top: 0.5rem;
   }
 
   .preview-item {
@@ -152,13 +225,69 @@
     aspect-ratio: 1;
     border-radius: 0.5rem;
     overflow: hidden;
-    border: 1px solid var(--border-color);
+    border: 2px solid transparent;
+    cursor: grab;
+    transition: transform 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+    user-select: none;
+  }
+
+  .preview-item:hover {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.25);
+  }
+
+  .preview-item:active {
+    cursor: grabbing;
+  }
+
+  .preview-item.dragging-item {
+    opacity: 0.35;
+    transform: scale(0.96);
+    border-color: var(--primary);
+  }
+
+  .preview-item.drop-target {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.5);
+    transform: scale(1.04);
   }
 
   .preview-item img {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    pointer-events: none;
+  }
+
+  .drag-handle {
+    position: absolute;
+    bottom: 0.3rem;
+    left: 50%;
+    transform: translateX(-50%);
+    color: white;
+    opacity: 0;
+    transition: opacity 0.2s;
+    filter: drop-shadow(0 1px 2px rgba(0,0,0,0.8));
+    pointer-events: none;
+  }
+
+  .preview-item:hover .drag-handle {
+    opacity: 1;
+  }
+
+  .badge-principal {
+    position: absolute;
+    top: 0.3rem;
+    left: 0.3rem;
+    background-color: var(--primary);
+    color: white;
+    font-size: 0.6rem;
+    font-weight: 700;
+    padding: 0.15rem 0.4rem;
+    border-radius: 0.25rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    pointer-events: none;
   }
 
   .remove-btn {
