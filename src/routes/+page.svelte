@@ -1,703 +1,1880 @@
 <script>
-  import { db, storage, auth } from "$lib/firebase/client";
-  import {
-    collection,
-    addDoc,
-    serverTimestamp,
-    query,
-    where,
-    getDocs,
-  } from "firebase/firestore";
-  import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-  import {
-    signInWithEmailAndPassword,
-    onAuthStateChanged,
-    signOut,
-    GoogleAuthProvider,
-    signInWithPopup,
-  } from "firebase/auth";
-  import ImageUploader from "$lib/components/ImageUploader.svelte";
-  import DropdownSelect from "$lib/components/DropdownSelect.svelte";
+  import { db } from '$lib/firebase/client';
+  import { collection, getDocs } from 'firebase/firestore';
+  import { syncEasyBrokerProperties } from '$lib/easybroker';
 
-  /** @type {import('firebase/auth').User | null} */ let user = $state(null);
-  let isCheckingAuth = $state(true);
+  // ============================================================
+  // STATE
+  // ============================================================
+  let isLoading = $state(true);
+  let isSyncing = $state(false);
+  let syncFeedback = $state(/** @type {{ type: 'success'|'error'; message: string } | null} */ (null));
 
-  let loginEmail = $state("");
-  let loginPassword = $state("");
-  let isLoggingIn = $state(false);
-  /** @type {string | null} */ let loginError = $state(null);
+  let totalProperties = $state(0);
+  let totalManual = $state(0);
+  let totalEasyBroker = $state(0);
+  let allProperties = $state(/** @type {any[]} */ ([]));
 
-  $effect(() => {
-    if (auth) {
-      const unsubscribe = onAuthStateChanged(auth, (u) => {
-        user = u;
-        isCheckingAuth = false;
-      });
-      return unsubscribe;
-    } else {
-      isCheckingAuth = false;
-    }
-  });
+  // Chart data
+  let monthlyData = $state(/** @type {number[]} */ (Array(12).fill(0)));
+  let monthlyDataPrev = $state(/** @type {number[]} */ (Array(12).fill(0)));
+  let typeData = $state(/** @type {{ label: string; count: number; color: string }[]} */ ([]));
 
-  /** @param {Event} e */
-  async function handleLogin(e) {
-    e.preventDefault();
-    isLoggingIn = true;
-    loginError = null;
-    try {
-      await signInWithEmailAndPassword(auth, loginEmail, loginPassword);
-    } catch (err) {
-      const error = /** @type {Error} */ (err);
-      loginError = "Error al iniciar sesión: " + error.message;
-    } finally {
-      isLoggingIn = false;
-    }
-  }
+  // Tooltip state
+  let hoveredBar = $state(/** @type {number | null} */ (null));
+  let hoveredSlice = $state(/** @type {string | null} */ (null));
 
-  async function handleGoogleLogin() {
-    isLoggingIn = true;
-    loginError = null;
-    try {
-      const provider = new GoogleAuthProvider();
-      await signInWithPopup(auth, provider);
-    } catch (err) {
-      const error = /** @type {Error} */ (err);
-      loginError = "Error con Google: " + error.message;
-    } finally {
-      isLoggingIn = false;
-    }
-  }
+  // Table Search & Filter State
+  let searchQuery = $state('');
+  let filterSource = $state('all'); // 'all' | 'easybroker' | 'manual'
+  let filterOperation = $state('all'); // 'all' | 'Venta' | 'Renta'
+  let filterType = $state('all'); // 'all' | type
+  let sortBy = $state('newest'); // 'newest' | 'oldest' | 'price_desc' | 'price_asc'
+  let currentPage = $state(1);
+  let pageSize = $state(10);
 
-  async function handleLogout() {
-    await signOut(auth);
-  }
+  // Modal State
+  let selectedProperty = $state(/** @type {any | null} */ (null));
+  let activeImageIndex = $state(0);
 
-  let isSubmitting = $state(false);
-  /** @type {string | null} */ let uploadStatus = $state(null);
-  /** @type {string | null} */ let uploadError = $state(null);
-  /** @type {File[]} */ let selectedImages = $state([]);
-  /** @type {HTMLFormElement | null} */ let formElement = $state(null);
+  const MONTHS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 
-  /** @type {Record<string, any>} */ const formData = $state({});
-
-  const formSchema = {
-    fields: [
-      {
-        name: "tipoOperacion",
-        label: "Tipo de operación",
-        type: "radio",
-        options: [
-          { label: "Venta", value: "Venta" },
-          { label: "Renta", value: "Renta" },
-        ],
-      },
-      {
-        name: "tipoPropiedad",
-        label: "Tipo de propiedad",
-        type: "radio",
-        options: [
-          { label: "Casa", value: "Casa" },
-          { label: "Departamento", value: "Departamento" },
-          { label: "Terreno", value: "Terreno" },
-          { label: "Local Comercial", value: "Local Comercial" },
-          { label: "Oficina", value: "Oficina" },
-          { label: "Bodega", value: "Bodega" },
-          { label: "Edificio", value: "Edificio" },
-          { label: "Casa de Campo", value: "Casa de Campo" },
-          { label: "Rancho", value: "Rancho" },
-          { label: "Huerta", value: "Huerta" },
-        ],
-      },
-      {
-        name: "recamaras",
-        label: "Recámaras",
-        type: "radio",
-        required: false,
-        options: [
-          { label: "1", value: 1 },
-          { label: "2", value: 2 },
-          { label: "3", value: 3 },
-          { label: "4", value: 4 },
-          { label: "5", value: 5 },
-          { label: "+", value: 6 },
-        ],
-      },
-      {
-        name: "banos",
-        label: "Baños",
-        type: "radio",
-        required: false,
-        options: [
-          { label: "1", value: 1 },
-          { label: "2", value: 2 },
-          { label: "3", value: 3 },
-          { label: "4", value: 4 },
-          { label: "5", value: 5 },
-          { label: "+", value: 6 },
-        ],
-      },
-      {
-        name: "mediosBanos",
-        label: "Medios baños",
-        type: "radio",
-        required: false,
-        options: [
-          { label: "1", value: 1 },
-          { label: "2", value: 2 },
-          { label: "3", value: 3 },
-          { label: "4", value: 4 },
-          { label: "5", value: 5 },
-          { label: "+", value: 6 },
-        ],
-      },
-      {
-        name: "estacionamientos",
-        label: "Estacionamientos",
-        type: "radio",
-        required: false,
-        options: [
-          { label: "1", value: 1 },
-          { label: "2", value: 2 },
-          { label: "3", value: 3 },
-          { label: "4", value: 4 },
-          { label: "5", value: 5 },
-          { label: "+", value: 6 },
-        ],
-      },
-      {
-        name: "construccion",
-        label: "Construcción (m²)",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "terreno",
-        label: "Terreno (m²)",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "anioConstruccion",
-        label: "Año de construcción",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "precio",
-        label: "Precio",
-        type: "number",
-        required: false,
-      },
-      {
-        name: "condicion",
-        label: "Condición",
-        type: "radio",
-        required: false,
-        options: [
-          { label: "Excelente", value: "Excelente" },
-          { label: "Bueno", value: "Bueno" },
-          { label: "Regular", value: "Regular" },
-          { label: "Para remodelar", value: "Para remodelar" },
-        ],
-      },
-      {
-        name: "colonia",
-        label: "Colonia",
-        type: "text",
-      },
-      {
-        name: "codigoPostal",
-        label: "Código postal",
-        type: "text",
-        required: false,
-      },
-      {
-        name: "amenidades",
-        label: "Amenidades",
-        type: "checkbox",
-        required: false,
-        options: [
-          { label: "Una planta", value: "Una planta" },
-          {
-            label: "Recamara en planta baja",
-            value: "Recamara en planta baja",
-          },
-          { label: "Frente a parque", value: "Frente a parque" },
-          {
-            label: "Fraccionamiento privado",
-            value: "Fraccionamiento privado",
-          },
-          { label: "Nueva", value: "Nueva" },
-          { label: "Lista para habitar", value: "Lista para habitar" },
-          { label: "Oportunidad", value: "Oportunidad" },
-          { label: "Alberca", value: "Alberca" },
-          {
-            label: "Sobre Avenida Principal",
-            value: "Sobre Avenida Principal",
-          },
-          { label: "Patio amplio", value: "Patio amplio" },
-        ],
-      },
-      {
-        name: "ubicacion",
-        label: "Ubicación",
-        type: "radio",
-        options: [
-          { label: "Norte", value: "Norte" },
-          { label: "Noroeste", value: "Noroeste" },
-          { label: "Noreste", value: "Noreste" },
-          { label: "Centronorte", value: "Centronorte" },
-          { label: "Centrosur", value: "Centrosur" },
-          { label: "Suroeste", value: "Suroeste" },
-          { label: "Sureste", value: "Sureste" },
-        ],
-      },
-      {
-        name: "descripcion",
-        label: "Descripción",
-        type: "textarea",
-        maxLength: 1500,
-      },
-      {
-        name: "titulo",
-        label: "Título",
-        type: "text",
-        maxLength: 70,
-      },
-    ],
+  const TYPE_COLORS = {
+    'Casa': '#6366f1',
+    'Departamento': '#a78bfa',
+    'Terreno': '#34d399',
+    'Local Comercial': '#f59e0b',
+    'Local comercial': '#f59e0b',
+    'Oficina': '#60a5fa',
+    'Bodega': '#f87171',
+    'Edificio': '#c084fc',
+    'Casa de Campo': '#2dd4bf',
+    'Rancho': '#fb923c',
+    'Huerta': '#86efac',
   };
 
-  // Initialize amenidades as an array
-  formData.amenidades = [];
+  // ============================================================
+  // LOAD DATA — single unified 'properties' collection
+  // ============================================================
+  $effect(() => {
+    loadDashboardData();
+  });
 
-  /**
-   * @param {string} field
-   * @param {string | number} optionValue
-   * @param {Event} event
-   */
-  function handleCheckboxChange(field, optionValue, event) {
-    const target = /** @type {HTMLInputElement} */ (event.target);
-    if (target.checked) {
-      if (!formData[field]) formData[field] = [];
-      formData[field] = [...formData[field], optionValue];
-    } else {
-      formData[field] = formData[field].filter(
-        (/** @type {any} */ v) => v !== optionValue,
-      );
-    }
-  }
-
-  /**
-   * Genera una clave única con formato MH-XX1234.
-   * Verifica en Firestore que no exista antes de retornarla.
-   * @returns {Promise<string>}
-   */
-  async function generatePropertyKey() {
-    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    const maxAttempts = 10;
-
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const l1 = letters[Math.floor(Math.random() * letters.length)];
-      const l2 = letters[Math.floor(Math.random() * letters.length)];
-      const nums = String(Math.floor(Math.random() * 10000)).padStart(4, "0");
-      const key = `MH-${l1}${l2}${nums}`;
-
-      const q = query(
-        collection(db, "properties"),
-        where("clavePropiedad", "==", key),
-      );
-      const snap = await getDocs(q);
-
-      if (snap.empty) return key;
-    }
-
-    throw new Error("No se pudo generar una clave única. Intenta de nuevo.");
-  }
-
-  /** @param {Event} e */
-  async function handleSubmit(e) {
-    e.preventDefault();
-    isSubmitting = true;
-    uploadStatus = "Iniciando subida...";
-    uploadError = null;
-
+  async function loadDashboardData() {
+    isLoading = true;
     try {
-      // Generar clave única de propiedad
-      uploadStatus = "Generando clave de propiedad...";
-      const clavePropiedad = await generatePropertyKey();
+      const snap = await getDocs(collection(db, 'properties'));
+      
+      const now = new Date();
+      const thisYear = now.getFullYear();
+      const lastYear = thisYear - 1;
 
-      const imageUrls = [];
-      if (selectedImages.length > 0) {
-        uploadStatus = "Subiendo imágenes a Firebase Storage...";
-        for (const file of selectedImages) {
-          const fileRef = ref(storage, `properties/${Date.now()}_${file.name}`);
-          const snapshot = await uploadBytes(fileRef, file);
-          const url = await getDownloadURL(snapshot.ref);
-          imageUrls.push(url);
+      const monthly = Array(12).fill(0);
+      const monthlyPrev = Array(12).fill(0);
+      /** @type {Record<string, number>} */
+      const typeCounts = {};
+
+      let manualCount = 0;
+      let ebCount = 0;
+
+      const processed = snap.docs.map((d) => {
+        const data = d.data();
+        const isEB = data.source === 'easybroker' || d.id.startsWith('EB-') || Boolean(data.easybroker_id);
+        const docSource = isEB ? 'easybroker' : 'manual';
+
+        if (docSource === 'easybroker') ebCount++;
+        else manualCount++;
+
+        // Resolve the best date object available
+        let dateObj = null;
+        if (data.updatedAtEasybroker) {
+          dateObj = new Date(data.updatedAtEasybroker);
+        } else if (data.createdAtEasybroker) {
+          dateObj = new Date(data.createdAtEasybroker);
+        } else if (data.createdAt?.toDate) {
+          dateObj = data.createdAt.toDate();
+        } else if (data.syncedAt?.toDate) {
+          dateObj = data.syncedAt.toDate();
         }
-      }
 
-      uploadStatus = "Guardando datos de la propiedad...";
-      await addDoc(collection(db, "properties"), {
-        ...formData,
-        clavePropiedad,
-        images: imageUrls,
-        createdAt: serverTimestamp(),
+        if (dateObj && !isNaN(dateObj.getTime())) {
+          const yr = dateObj.getFullYear();
+          const mo = dateObj.getMonth();
+          if (yr === thisYear) monthly[mo]++;
+          else if (yr === lastYear) monthlyPrev[mo]++;
+        }
+
+        // Normalize type field
+        const t = data.tipoPropiedad ?? data.property_type ?? 'Sin tipo';
+        const tNorm = t.charAt(0).toUpperCase() + t.slice(1);
+        typeCounts[tNorm] = (typeCounts[tNorm] ?? 0) + 1;
+
+        return {
+          id: d.id,
+          _source: docSource,
+          ...data,
+          _sortDate: dateObj && !isNaN(dateObj.getTime()) ? dateObj : new Date(0),
+          _displayType: tNorm,
+        };
       });
 
-      uploadStatus = `¡Propiedad subida exitosamente! Clave: ${clavePropiedad}`;
-      if (formElement) formElement.reset();
-      Object.keys(formData).forEach((k) => (formData[k] = undefined));
-      formData.amenidades = [];
-      selectedImages = [];
+      totalManual = manualCount;
+      totalEasyBroker = ebCount;
+      totalProperties = processed.length;
 
-      setTimeout(() => {
-        uploadStatus = null;
-      }, 8000);
-    } catch (err) {
-      console.error(err);
-      const error = /** @type {Error} */ (err);
-      uploadError = "Error: " + error.message;
-      uploadStatus = null;
+      monthlyData = monthly;
+      monthlyDataPrev = monthlyPrev;
+
+      // Build sorted type array
+      typeData = Object.entries(typeCounts)
+        .sort((a, b) => b[1] - a[1])
+        .map(([label, count]) => ({
+          label,
+          count,
+          color: TYPE_COLORS[/** @type {keyof typeof TYPE_COLORS} */ (label)] ?? '#94a3b8',
+        }));
+
+      allProperties = processed;
+
+    } catch (e) {
+      console.error(e);
     } finally {
-      isSubmitting = false;
+      isLoading = false;
     }
   }
+
+  // ============================================================
+  // QUICK SYNC DIRECTLY FROM DASHBOARD
+  // ============================================================
+  async function syncEasyBrokerDirect() {
+    isSyncing = true;
+    syncFeedback = null;
+    try {
+      const res = await syncEasyBrokerProperties(db);
+
+      syncFeedback = {
+        type: 'success',
+        message: `¡Sincronización completada! (${res.added} nuevas, ${res.updated} actualizadas con fotos completas, ${res.deleted} eliminadas, ${res.unchanged} sin cambios). Total: ${res.totalFetched} propiedades de EasyBroker.`,
+      };
+
+      await loadDashboardData();
+    } catch (err) {
+      const error = /** @type {Error} */ (err);
+      syncFeedback = {
+        type: 'error',
+        message: `Error al sincronizar: ${error.message}`,
+      };
+    } finally {
+      isSyncing = false;
+      setTimeout(() => { syncFeedback = null; }, 10000);
+    }
+  }
+
+  function openPropertyModal(prop) {
+    selectedProperty = prop;
+    activeImageIndex = 0;
+  }
+
+  // ============================================================
+  // FILTERED & SORTED PROPERTIES
+  // ============================================================
+  let filteredProperties = $derived.by(() => {
+    let list = [...allProperties];
+
+    // Filter by query (search clave/id, title, colonia, agent)
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      list = list.filter((p) => {
+        const key = (p.easybroker_id ?? p.clavePropiedad ?? p.id ?? '').toLowerCase();
+        const title = (p.titulo ?? p.title ?? '').toLowerCase();
+        const loc = (p.colonia ?? p.location ?? '').toLowerCase();
+        const agent = (p.agente ?? p.agent ?? '').toLowerCase();
+        return key.includes(q) || title.includes(q) || loc.includes(q) || agent.includes(q);
+      });
+    }
+
+    // Filter by source
+    if (filterSource !== 'all') {
+      list = list.filter((p) => p._source === filterSource);
+    }
+
+    // Filter by operation
+    if (filterOperation !== 'all') {
+      list = list.filter((p) => {
+        const op = p.tipoOperacion === 'sale' ? 'Venta' : p.tipoOperacion === 'rental' ? 'Renta' : p.tipoOperacion;
+        return op === filterOperation;
+      });
+    }
+
+    // Filter by type
+    if (filterType !== 'all') {
+      list = list.filter((p) => p._displayType === filterType);
+    }
+
+    // Sort
+    if (sortBy === 'newest') {
+      list.sort((a, b) => b._sortDate.getTime() - a._sortDate.getTime());
+    } else if (sortBy === 'oldest') {
+      list.sort((a, b) => a._sortDate.getTime() - b._sortDate.getTime());
+    } else if (sortBy === 'price_desc') {
+      list.sort((a, b) => (Number(b.precio) || 0) - (Number(a.precio) || 0));
+    } else if (sortBy === 'price_asc') {
+      list.sort((a, b) => (Number(a.precio) || 0) - (Number(b.precio) || 0));
+    }
+
+    return list;
+  });
+
+  // Pagination calculation
+  let totalPages = $derived(Math.ceil(filteredProperties.length / (pageSize || 1)) || 1);
+
+  let paginatedProperties = $derived.by(() => {
+    if (pageSize === 0) return filteredProperties;
+    const start = (currentPage - 1) * pageSize;
+    return filteredProperties.slice(start, start + pageSize);
+  });
+
+  // Reset page when filters change
+  $effect(() => {
+    searchQuery;
+    filterSource;
+    filterOperation;
+    filterType;
+    sortBy;
+    pageSize;
+    currentPage = 1;
+  });
+
+  // ============================================================
+  // BAR CHART HELPERS
+  // ============================================================
+  const CHART_W = 600;
+  const CHART_H = 200;
+  const BAR_GROUP_W = CHART_W / 12;
+  const BAR_W = BAR_GROUP_W * 0.3;
+  const BAR_GAP = BAR_GROUP_W * 0.04;
+
+  let maxBarVal = $derived(Math.max(...monthlyData, ...monthlyDataPrev, 1));
+
+  /** @param {number} val */
+  function barHeight(val) {
+    return (val / maxBarVal) * CHART_H;
+  }
+
+  // ============================================================
+  // PIE/DONUT CHART HELPERS
+  // ============================================================
+  const PIE_CX = 130;
+  const PIE_CY = 130;
+  const PIE_R = 90;
+  const PIE_INNER_R = 54;
+
+  /** @type {{ path: string; label: string; count: number; color: string; midAngle: number }[]} */
+  let pieSlices = $derived.by(() => {
+    if (typeData.length === 0) return [];
+    const total = typeData.reduce((s, t) => s + t.count, 0);
+    let startAngle = -Math.PI / 2;
+    return typeData.map((t) => {
+      const angle = (t.count / total) * 2 * Math.PI;
+      const endAngle = startAngle + angle;
+      const midAngle = startAngle + angle / 2;
+      const x1 = PIE_CX + PIE_R * Math.cos(startAngle);
+      const y1 = PIE_CY + PIE_R * Math.sin(startAngle);
+      const x2 = PIE_CX + PIE_R * Math.cos(endAngle);
+      const y2 = PIE_CY + PIE_R * Math.sin(endAngle);
+      const xi1 = PIE_CX + PIE_INNER_R * Math.cos(startAngle);
+      const yi1 = PIE_CY + PIE_INNER_R * Math.sin(startAngle);
+      const xi2 = PIE_CX + PIE_INNER_R * Math.cos(endAngle);
+      const yi2 = PIE_CY + PIE_INNER_R * Math.sin(endAngle);
+      const large = angle > Math.PI ? 1 : 0;
+      const path = `M ${xi1} ${yi1} L ${x1} ${y1} A ${PIE_R} ${PIE_R} 0 ${large} 1 ${x2} ${y2} L ${xi2} ${yi2} A ${PIE_INNER_R} ${PIE_INNER_R} 0 ${large} 0 ${xi1} ${yi1} Z`;
+      startAngle = endAngle;
+      return { path, label: t.label, count: t.count, color: t.color, midAngle };
+    });
+  });
+
+  let totalTypeCount = $derived(typeData.reduce((s, t) => s + t.count, 0));
+
+  // ============================================================
+  // HELPERS
+  // ============================================================
+  /** @param {any} doc */
+  function formatDate(doc) {
+    const d = doc._sortDate ?? null;
+    if (!d || d.getTime() === 0) return '—';
+    return d.toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+
+  /** @param {number} price */
+  function formatPrice(price) {
+    if (!price) return '—';
+    return new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 }).format(price);
+  }
+
+  const now = new Date();
 </script>
 
-{#if isCheckingAuth}
-  <div class="page-container">
-    <div class="header-section">
-      <h2>Verificando sesión...</h2>
-    </div>
-  </div>
-{:else if !user}
-  <div class="page-container" style="max-width: 500px;">
-    <div class="header-section">
-      <img
-        src="/logo.png"
-        alt="MatchHome Properties Logo"
-        class="header-logo"
-      />
-      <h1>Iniciar Sesión</h1>
-      <p>Ingresa para poder subir propiedades.</p>
+<svelte:head>
+  <title>Dashboard – MatchHome Properties</title>
+  <meta name="description" content="Panel de control de propiedades de MatchHome Properties." />
+</svelte:head>
+
+<div class="page-container">
+  <div class="page-header-row">
+    <div class="page-header">
+      <h1>Dashboard</h1>
+      <p>Resumen del portafolio de propiedades · {now.toLocaleDateString('es-MX', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
     </div>
 
-    <div class="form-wrapper glass">
-      <form onsubmit={handleLogin}>
-        <div class="form-group" style="grid-template-columns: 1fr;">
-          <label for="email">Correo electrónico</label>
-          <input type="email" id="email" bind:value={loginEmail} required />
-        </div>
-
-        <div
-          class="form-group"
-          style="grid-template-columns: 1fr; margin-top: 1rem;"
-        >
-          <label for="password">Contraseña</label>
-          <input
-            type="password"
-            id="password"
-            bind:value={loginPassword}
-            required
-          />
-        </div>
-
-        {#if loginError}
-          <div class="alert error">{loginError}</div>
-        {/if}
-
-        <div
-          class="submit-actions"
-          style="flex-direction: column; gap: 1rem; align-items: stretch;"
-        >
-          <button type="submit" class="btn-primary" disabled={isLoggingIn}>
-            {isLoggingIn ? "Verificando..." : "Entrar con Correo"}
-          </button>
-
-          <button
-            type="button"
-            class="btn-secondary"
-            onclick={handleGoogleLogin}
-            disabled={isLoggingIn}
-            style="display: flex; align-items: center; justify-content: center; gap: 0.5rem; border: 1px solid var(--border-color); background: white; color: var(--text-primary); padding: 0.75rem 1.5rem; border-radius: 0.5rem; font-weight: 600;"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              width="20"
-              height="20"
-              xmlns="http://www.w3.org/2000/svg"
-            >
-              <path
-                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                fill="#4285F4"
-              />
-              <path
-                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                fill="#34A853"
-              />
-              <path
-                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                fill="#FBBC05"
-              />
-              <path
-                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                fill="#EA4335"
-              />
-            </svg>
-            Entrar con Google
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-{:else}
-  <div class="page-container">
-    <div class="header-section">
-      <img
-        src="/logo.png"
-        alt="MatchHome Properties Logo"
-        class="header-logo"
-      />
-      <h1>Publicar Nueva Propiedad</h1>
-      <p>
-        Sube los detalles e imágenes de la propiedad para agregarla a la base de
-        datos.
-      </p>
-      <button type="button" class="btn-logout" onclick={handleLogout}
-        >Cerrar Sesión</button
+    <!-- Quick Action Buttons -->
+    <div class="header-actions">
+      <button
+        class="btn-sync-quick"
+        onclick={syncEasyBrokerDirect}
+        disabled={isSyncing || isLoading}
+        title="Sincronizar catálogo de EasyBroker directamente a la colección properties"
       >
+        {#if isSyncing}
+          <span class="btn-spinner"></span>
+          Sincronizando...
+        {:else}
+          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke-width="2.2" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+          </svg>
+          Sincronizar EasyBroker
+        {/if}
+      </button>
+
+      <a href="/subir-propiedad" class="btn-new-prop">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke-width="2.2" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+        </svg>
+        Nueva Propiedad
+      </a>
+    </div>
+  </div>
+
+  {#if syncFeedback}
+    <div class="sync-banner {syncFeedback.type}">
+      {#if syncFeedback.type === 'success'}
+        <span class="banner-icon">✅</span>
+      {:else}
+        <span class="banner-icon">❌</span>
+      {/if}
+      <span>{syncFeedback.message}</span>
+    </div>
+  {/if}
+
+  {#if isLoading}
+    <div class="loading-state">
+      <div class="loading-spinner"></div>
+      <p>Cargando catálogo de propiedades...</p>
+    </div>
+  {:else}
+    <!-- ===== STAT CARDS ===== -->
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-icon">🏠</div>
+        <div class="stat-value">{totalProperties}</div>
+        <div class="stat-label">Total Propiedades</div>
+        <div class="stat-sub">
+          <span class="badge-eb">EasyBroker {totalEasyBroker}</span>
+          <span class="badge-manual">Manual {totalManual}</span>
+        </div>
+      </div>
+      <div class="stat-card" style="--card-color: #34d399;">
+        <div class="stat-icon" style="background: rgba(52,211,153,0.12);">📅</div>
+        <div class="stat-value" style="color: #34d399;">
+          {monthlyData[now.getMonth()]}
+        </div>
+        <div class="stat-label">Actualizadas este mes</div>
+      </div>
+      <div class="stat-card" style="--card-color: #f59e0b;">
+        <div class="stat-icon" style="background: rgba(245,158,11,0.12);">📈</div>
+        <div class="stat-value" style="color: #f59e0b;">
+          {monthlyData.reduce((a, b) => a + b, 0)}
+        </div>
+        <div class="stat-label">Actualizadas este año</div>
+      </div>
+      <div class="stat-card" style="--card-color: #a78bfa;">
+        <div class="stat-icon" style="background: rgba(167,139,250,0.12);">🏷️</div>
+        <div class="stat-value" style="color: #a78bfa;">{typeData.length}</div>
+        <div class="stat-label">Tipos de propiedad</div>
+      </div>
     </div>
 
-    <div class="form-wrapper glass">
-      <form bind:this={formElement} onsubmit={handleSubmit}>
-        <div class="form-grid">
-          {#each formSchema.fields as field}
-            <div
-              class="form-group"
-              class:full-width={field.type === "textarea" ||
-                field.type === "checkbox"}
-            >
-              <label for={field.name} class:required={field.required !== false}
-                >{field.label}</label
-              >
+    <!-- ===== CHARTS ===== -->
+    <div class="charts-grid">
+      <!-- Bar chart -->
+      <div class="chart-card glass">
+        <div class="card-head">
+          <h3>📊 Actividad por mes</h3>
+          <div class="chart-legend-row">
+            <span class="legend-dot" style="background:#6366f1;"></span>
+            <span>{now.getFullYear()}</span>
+            <span class="legend-dot" style="background:#475569;"></span>
+            <span>{now.getFullYear() - 1}</span>
+          </div>
+        </div>
+        <div class="bar-chart-wrapper">
+          <svg
+            viewBox="-30 -10 {CHART_W + 35} {CHART_H + 40}"
+            width="100%"
+            preserveAspectRatio="xMidYMid meet"
+          >
+            <!-- Y axis ticks -->
+            {#each [0, 0.25, 0.5, 0.75, 1] as frac}
+              {@const yPos = CHART_H - frac * CHART_H}
+              {@const val = Math.round(frac * maxBarVal)}
+              <line x1="0" y1={yPos} x2={CHART_W} y2={yPos} stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+              <text x="-4" y={yPos + 4} fill="#64748b" font-size="9" text-anchor="end">{val}</text>
+            {/each}
 
-              {#if field.type === "text" || field.type === "number"}
-                <input
-                  type={field.type}
-                  id={field.name}
-                  bind:value={formData[field.name]}
-                  maxlength={field.maxLength}
-                  placeholder={field.label}
-                  required={field.required !== false}
-                />
-              {:else if field.type === "textarea"}
-                <textarea
-                  id={field.name}
-                  bind:value={formData[field.name]}
-                  maxlength={field.maxLength}
-                  rows="4"
-                  placeholder={field.label}
-                  required={field.required !== false}
-                ></textarea>
-              {:else if field.type === "radio"}
-                <DropdownSelect
-                  options={field.options}
-                  bind:value={formData[field.name]}
-                  placeholder="Elige un(a) {field.label.toLowerCase()}"
-                  name={field.name}
-                  required={field.required !== false}
-                />
-              {:else if field.type === "checkbox"}
-                <div class="checkbox-group">
-                  {#each field.options as option}
-                    <label class="checkbox-label">
-                      <input
-                        type="checkbox"
-                        value={option.value}
-                        onchange={(e) =>
-                          handleCheckboxChange(field.name, option.value, e)}
-                      />
-                      <span>{option.label}</span>
-                    </label>
+            <!-- Bars -->
+            {#each MONTHS as month, i}
+              {@const gx = i * BAR_GROUP_W}
+              {@const h1 = barHeight(monthlyData[i])}
+              {@const h2 = barHeight(monthlyDataPrev[i])}
+
+              <!-- Current year bar -->
+              <rect
+                role="img"
+                aria-label="{month} {now.getFullYear()}: {monthlyData[i]} propiedades"
+                x={gx + BAR_GAP * 2}
+                y={CHART_H - h1}
+                width={BAR_W}
+                height={h1}
+                fill={hoveredBar === i ? '#818cf8' : '#6366f1'}
+                rx="3"
+                class="bar"
+                onmouseenter={() => hoveredBar = i}
+                onmouseleave={() => hoveredBar = null}
+              >
+                <title>{month} {now.getFullYear()}: {monthlyData[i]} propiedades</title>
+              </rect>
+
+              <!-- Prev year bar -->
+              <rect
+                role="img"
+                aria-label="{month} {now.getFullYear() - 1}: {monthlyDataPrev[i]} propiedades"
+                x={gx + BAR_GAP * 2 + BAR_W + BAR_GAP}
+                y={CHART_H - h2}
+                width={BAR_W}
+                height={h2}
+                fill={hoveredBar === i ? '#64748b' : '#334155'}
+                rx="3"
+                class="bar"
+                onmouseenter={() => hoveredBar = i}
+                onmouseleave={() => hoveredBar = null}
+              >
+                <title>{month} {now.getFullYear() - 1}: {monthlyDataPrev[i]} propiedades</title>
+              </rect>
+
+              <!-- Month label -->
+              <text
+                x={gx + BAR_GROUP_W / 2}
+                y={CHART_H + 14}
+                fill={hoveredBar === i ? '#f1f5f9' : '#64748b'}
+                font-size="9"
+                text-anchor="middle"
+              >{month}</text>
+
+              <!-- Hover count -->
+              {#if hoveredBar === i && monthlyData[i] > 0}
+                <text
+                  x={gx + BAR_GAP * 2 + BAR_W / 2}
+                  y={CHART_H - h1 - 4}
+                  fill="#a5b4fc"
+                  font-size="9"
+                  text-anchor="middle"
+                  font-weight="600"
+                >{monthlyData[i]}</text>
+              {/if}
+            {/each}
+          </svg>
+        </div>
+      </div>
+
+      <!-- Donut chart -->
+      <div class="chart-card glass">
+        <div class="card-head">
+          <h3>🍩 Distribución por Tipo</h3>
+        </div>
+        {#if typeData.length === 0}
+          <div class="chart-empty">Sin datos registrados</div>
+        {:else}
+          <div class="donut-wrapper">
+            <svg viewBox="0 0 260 260" width="200" style="display:block; margin: 0 auto;">
+              {#each pieSlices as slice}
+                <path
+                  role="img"
+                  aria-label="{slice.label}: {slice.count} ({Math.round(slice.count / totalTypeCount * 100)}%)"
+                  d={slice.path}
+                  fill={slice.color}
+                  opacity={hoveredSlice === null || hoveredSlice === slice.label ? 1 : 0.4}
+                  style="cursor:pointer; transition: opacity 0.2s, transform 0.2s;"
+                  transform={hoveredSlice === slice.label
+                    ? `translate(${Math.cos(slice.midAngle) * 5} ${Math.sin(slice.midAngle) * 5})`
+                    : ''}
+                  onmouseenter={() => hoveredSlice = slice.label}
+                  onmouseleave={() => hoveredSlice = null}
+                >
+                  <title>{slice.label}: {slice.count} ({Math.round(slice.count / totalTypeCount * 100)}%)</title>
+                </path>
+              {/each}
+              <!-- Center text -->
+              <text x={PIE_CX} y={PIE_CY - 6} text-anchor="middle" fill="#f1f5f9" font-size="22" font-weight="800">
+                {hoveredSlice
+                  ? (typeData.find(t => t.label === hoveredSlice)?.count ?? totalProperties)
+                  : totalProperties}
+              </text>
+              <text x={PIE_CX} y={PIE_CY + 12} text-anchor="middle" fill="#64748b" font-size="9">
+                {hoveredSlice ?? 'propiedades'}
+              </text>
+            </svg>
+
+            <!-- Legend -->
+            <div class="donut-legend">
+              {#each typeData as t}
+                <div
+                  class="legend-item"
+                  class:legend-active={hoveredSlice === t.label}
+                  onmouseenter={() => hoveredSlice = t.label}
+                  onmouseleave={() => hoveredSlice = null}
+                  role="listitem"
+                >
+                  <span class="legend-dot" style="background:{t.color};"></span>
+                  <span class="legend-label">{t.label}</span>
+                  <span class="legend-count">{t.count}</span>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
+      </div>
+    </div>
+
+    <!-- ===== FULL PROPERTIES INVENTORY TABLE & CONTROLS ===== -->
+    <div class="inventory-section glass">
+      <div class="inventory-header">
+        <div class="inventory-title-group">
+          <h2>📦 Inventario de Propiedades</h2>
+          <span class="inventory-count-tag">{filteredProperties.length} propiedades en colección <code>properties</code></span>
+        </div>
+
+        <!-- Filter and Search Bar -->
+        <div class="inventory-filters">
+          <!-- Search box -->
+          <div class="search-input-wrap">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="search-icon">
+              <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
+            </svg>
+            <input
+              type="text"
+              placeholder="Buscar por ID (ej. EB-WD1256), título, colonia o agente..."
+              bind:value={searchQuery}
+              class="search-input"
+            />
+            {#if searchQuery}
+              <button class="search-clear-btn" onclick={() => searchQuery = ''} aria-label="Limpiar búsqueda">✕</button>
+            {/if}
+          </div>
+
+          <!-- Filter Selects -->
+          <div class="filter-selects-row">
+            <!-- Origen -->
+            <select bind:value={filterSource} class="filter-select">
+              <option value="all">Origen: Todos</option>
+              <option value="easybroker">EasyBroker</option>
+              <option value="manual">Manual</option>
+            </select>
+
+            <!-- Operación -->
+            <select bind:value={filterOperation} class="filter-select">
+              <option value="all">Operación: Todas</option>
+              <option value="Venta">Venta</option>
+              <option value="Renta">Renta</option>
+            </select>
+
+            <!-- Tipo -->
+            <select bind:value={filterType} class="filter-select">
+              <option value="all">Tipo: Todos</option>
+              {#each typeData as t}
+                <option value={t.label}>{t.label} ({t.count})</option>
+              {/each}
+            </select>
+
+            <!-- Orden -->
+            <select bind:value={sortBy} class="filter-select">
+              <option value="newest">Más recientes</option>
+              <option value="oldest">Más antiguos</option>
+              <option value="price_desc">Mayor precio</option>
+              <option value="price_asc">Menor precio</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Properties Table -->
+      <div class="table-wrapper">
+        <table class="inventory-table">
+          <thead>
+            <tr>
+              <th>Clave / ID</th>
+              <th>Propiedad</th>
+              <th>Origen</th>
+              <th>Tipo</th>
+              <th>Operación</th>
+              <th>Colonia / Ubicación</th>
+              <th>Precio</th>
+              <th>Fotos</th>
+              <th>Fecha</th>
+              <th style="text-align: right;">Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#if paginatedProperties.length === 0}
+              <tr>
+                <td colspan="10" class="empty-table-row">
+                  <div class="empty-state">
+                    <span style="font-size: 2rem;">🔍</span>
+                    <p>No se encontraron propiedades con los filtros seleccionados.</p>
+                    {#if searchQuery}
+                      <button class="btn-clear-filters" onclick={() => { searchQuery = ''; filterSource = 'all'; filterOperation = 'all'; filterType = 'all'; }}>
+                        Limpiar filtros
+                      </button>
+                    {/if}
+                  </div>
+                </td>
+              </tr>
+            {:else}
+              {#each paginatedProperties as prop}
+                {@const propKey = prop.easybroker_id ?? prop.clavePropiedad ?? prop.id}
+                {@const isEB = prop._source === 'easybroker'}
+                {@const thumb = prop.imagenMiniatura || prop.imagenPrincipal || (prop.images && prop.images[0]) || ''}
+                {@const imgCount = Array.isArray(prop.images) ? prop.images.length : (thumb ? 1 : 0)}
+                <tr class="prop-row" onclick={() => openPropertyModal(prop)}>
+                  <td>
+                    <span class="key-badge" class:key-highlight={searchQuery && propKey?.toLowerCase().includes(searchQuery.toLowerCase())}>
+                      {propKey ?? '—'}
+                    </span>
+                  </td>
+                  <td>
+                    <div class="prop-cell-main">
+                      {#if thumb}
+                        <img src={thumb} alt={prop.titulo} class="prop-cell-thumb" loading="lazy" />
+                      {:else}
+                        <div class="prop-cell-no-thumb">🏠</div>
+                      {/if}
+                      <div class="prop-cell-info">
+                        <span class="prop-cell-title" title={prop.titulo ?? prop.title ?? 'Sin título'}>
+                          {prop.titulo ?? prop.title ?? 'Sin título'}
+                        </span>
+                        {#if prop.agente}
+                          <span class="prop-cell-agent">👤 {prop.agente}</span>
+                        {/if}
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <span class="source-badge source-{prop._source}">
+                      {isEB ? 'EasyBroker' : 'Manual'}
+                    </span>
+                  </td>
+                  <td>
+                    <span class="type-pill">{prop._displayType}</span>
+                  </td>
+                  <td>
+                    <span
+                      class="op-badge"
+                      class:op-venta={prop.tipoOperacion === 'Venta' || prop.tipoOperacion === 'sale'}
+                      class:op-renta={prop.tipoOperacion === 'Renta' || prop.tipoOperacion === 'rental'}
+                    >
+                      {prop.tipoOperacion === 'sale' ? 'Venta' : prop.tipoOperacion === 'rental' ? 'Renta' : (prop.tipoOperacion ?? '—')}
+                    </span>
+                  </td>
+                  <td>
+                    <span class="colonia-text" title={prop.colonia ?? '—'}>
+                      {prop.colonia ?? '—'}
+                    </span>
+                  </td>
+                  <td class="price-cell">
+                    <strong>{formatPrice(prop.precio)}</strong>
+                  </td>
+                  <td>
+                    <span class="photos-count-badge">
+                      📷 {imgCount}
+                    </span>
+                  </td>
+                  <td class="date-cell">
+                    {formatDate(prop)}
+                  </td>
+                  <td style="text-align: right;">
+                    <button
+                      class="btn-view-detail"
+                      onclick={(e) => { e.stopPropagation(); openPropertyModal(prop); }}
+                      title="Ver galería y detalles completos"
+                    >
+                      Ver
+                    </button>
+                  </td>
+                </tr>
+              {/each}
+            {/if}
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Pagination Footer -->
+      {#if filteredProperties.length > 0}
+        <div class="pagination-footer">
+          <div class="page-size-picker">
+            <span>Mostrar:</span>
+            <select bind:value={pageSize} class="page-size-select">
+              <option value={10}>10 por página</option>
+              <option value={25}>25 por página</option>
+              <option value={50}>50 por página</option>
+              <option value={0}>Todas ({filteredProperties.length})</option>
+            </select>
+          </div>
+
+          {#if pageSize > 0 && totalPages > 1}
+            <div class="pagination-controls">
+              <button
+                class="btn-page"
+                disabled={currentPage <= 1}
+                onclick={() => currentPage--}
+              >
+                ‹ Anterior
+              </button>
+
+              <span class="page-info">Página <strong>{currentPage}</strong> de <strong>{totalPages}</strong></span>
+
+              <button
+                class="btn-page"
+                disabled={currentPage >= totalPages}
+                onclick={() => currentPage++}
+              >
+                Siguiente ›
+              </button>
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
+
+    <!-- ===== PROPERTY DETAIL MODAL WITH FULL PHOTO GALLERY ===== -->
+    {#if selectedProperty}
+      {@const galleryImages = (Array.isArray(selectedProperty.images) && selectedProperty.images.length > 0)
+        ? selectedProperty.images
+        : (selectedProperty.imagenPrincipal ? [selectedProperty.imagenPrincipal] : [])}
+      {@const currentImg = galleryImages[activeImageIndex] || galleryImages[0] || selectedProperty.imagenPrincipal || ''}
+
+      <div class="modal-backdrop" onclick={() => selectedProperty = null} role="presentation">
+        <div class="modal-card glass" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+          <div class="modal-header">
+            <div>
+              <div class="modal-badge-row">
+                <span class="key-badge large">{selectedProperty.easybroker_id ?? selectedProperty.clavePropiedad ?? selectedProperty.id}</span>
+                <span class="source-badge source-{selectedProperty._source}">
+                  {selectedProperty._source === 'easybroker' ? 'EasyBroker' : 'Manual'}
+                </span>
+                <span class="op-badge op-venta">
+                  {selectedProperty.tipoOperacion === 'sale' ? 'Venta' : selectedProperty.tipoOperacion === 'rental' ? 'Renta' : selectedProperty.tipoOperacion}
+                </span>
+              </div>
+              <h2>{selectedProperty.titulo ?? selectedProperty.title ?? 'Sin título'}</h2>
+              <p class="modal-location">📍 {selectedProperty.colonia ?? selectedProperty.location ?? 'Ubicación no especificada'}</p>
+            </div>
+            <button class="modal-close-btn" onclick={() => selectedProperty = null} aria-label="Cerrar modal">✕</button>
+          </div>
+
+          <div class="modal-body">
+            <!-- Full Interactive Image Carousel / Gallery -->
+            {#if galleryImages.length > 0}
+              <div class="gallery-container">
+                <div class="modal-image-wrap">
+                  <img
+                    src={currentImg}
+                    alt="{selectedProperty.titulo} - Foto {activeImageIndex + 1}"
+                    class="modal-main-image"
+                  />
+                  
+                  {#if galleryImages.length > 1}
+                    <button
+                      class="gallery-nav-btn prev"
+                      onclick={() => activeImageIndex = (activeImageIndex - 1 + galleryImages.length) % galleryImages.length}
+                      aria-label="Foto anterior"
+                    >
+                      ‹
+                    </button>
+                    <button
+                      class="gallery-nav-btn next"
+                      onclick={() => activeImageIndex = (activeImageIndex + 1) % galleryImages.length}
+                      aria-label="Foto siguiente"
+                    >
+                      ›
+                    </button>
+                  {/if}
+
+                  <span class="gallery-counter">
+                    📷 {activeImageIndex + 1} / {galleryImages.length}
+                  </span>
+                </div>
+
+                <!-- Thumbnails Strip -->
+                {#if galleryImages.length > 1}
+                  <div class="thumbnails-strip">
+                    {#each galleryImages as img, idx}
+                      <button
+                        class="thumb-btn"
+                        class:thumb-active={activeImageIndex === idx}
+                        onclick={() => activeImageIndex = idx}
+                      >
+                        <img src={img} alt="Miniatura {idx + 1}" loading="lazy" />
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+
+            <div class="modal-details-grid">
+              <div class="detail-box">
+                <span class="detail-label">Precio</span>
+                <span class="detail-val price">{formatPrice(selectedProperty.precio)}</span>
+              </div>
+              <div class="detail-box">
+                <span class="detail-label">Tipo</span>
+                <span class="detail-val">{selectedProperty._displayType ?? selectedProperty.tipoPropiedad}</span>
+              </div>
+              <div class="detail-box">
+                <span class="detail-label">Recámaras</span>
+                <span class="detail-val">{selectedProperty.recamaras ?? selectedProperty.bedrooms ?? '—'}</span>
+              </div>
+              <div class="detail-box">
+                <span class="detail-label">Baños</span>
+                <span class="detail-val">{selectedProperty.banos ?? selectedProperty.bathrooms ?? '—'}</span>
+              </div>
+              <div class="detail-box">
+                <span class="detail-label">Medios baños</span>
+                <span class="detail-val">{selectedProperty.mediosBanos ?? selectedProperty.half_bathrooms ?? '—'}</span>
+              </div>
+              <div class="detail-box">
+                <span class="detail-label">Estacionamientos</span>
+                <span class="detail-val">{selectedProperty.estacionamientos ?? selectedProperty.parking_spaces ?? '—'}</span>
+              </div>
+              <div class="detail-box">
+                <span class="detail-label">Terreno</span>
+                <span class="detail-val">{selectedProperty.terreno ?? selectedProperty.lot_size ? `${selectedProperty.terreno ?? selectedProperty.lot_size} m²` : '—'}</span>
+              </div>
+              <div class="detail-box">
+                <span class="detail-label">Construcción</span>
+                <span class="detail-val">{selectedProperty.construccion ?? selectedProperty.construction_size ? `${selectedProperty.construccion ?? selectedProperty.construction_size} m²` : '—'}</span>
+              </div>
+              <div class="detail-box" style="grid-column: span 2;">
+                <span class="detail-label">Agente</span>
+                <span class="detail-val">{selectedProperty.agente ?? selectedProperty.agent ?? '—'}</span>
+              </div>
+              <div class="detail-box" style="grid-column: span 2;">
+                <span class="detail-label">Total de Fotos</span>
+                <span class="detail-val" style="color: #60a5fa;">{galleryImages.length} fotos disponibles</span>
+              </div>
+            </div>
+
+            {#if selectedProperty.amenidades && selectedProperty.amenidades.length > 0}
+              <div class="modal-amenities">
+                <h4>Amenidades y Características</h4>
+                <div class="amenities-tags">
+                  {#each selectedProperty.amenidades as amenidad}
+                    <span class="amenity-tag">✓ {amenidad}</span>
                   {/each}
                 </div>
-              {/if}
-            </div>
-          {/each}
+              </div>
+            {/if}
+
+            {#if selectedProperty.descripcion || selectedProperty.description}
+              <div class="modal-desc">
+                <h4>Descripción</h4>
+                <p>{selectedProperty.descripcion ?? selectedProperty.description}</p>
+              </div>
+            {/if}
+          </div>
+
+          <div class="modal-footer">
+            {#if selectedProperty.public_url || selectedProperty.easybroker_id}
+              <a
+                href={selectedProperty.public_url || `https://www.easybroker.com`}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn-external"
+              >
+                Abrir en EasyBroker ↗
+              </a>
+            {/if}
+            <button class="btn-primary" onclick={() => selectedProperty = null}>Cerrar</button>
+          </div>
         </div>
-
-        <div class="divider"></div>
-
-        <ImageUploader bind:files={selectedImages} />
-
-        {#if uploadError}
-          <div class="alert error">{uploadError}</div>
-        {/if}
-
-        {#if uploadStatus}
-          <div class="alert success">{uploadStatus}</div>
-        {/if}
-
-        <div class="submit-actions">
-          <button type="submit" class="btn-primary" disabled={isSubmitting}>
-            {isSubmitting ? "Subiendo..." : "Publicar Propiedad"}
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-{/if}
+      </div>
+    {/if}
+  {/if}
+</div>
 
 <style>
-  .page-container {
-    max-width: 1000px;
-    margin: 0 auto;
-    padding: 3rem 1.5rem;
-  }
-
-  .header-section {
-    text-align: center;
-    margin-bottom: 3rem;
-  }
-
-  .header-section h1 {
-    font-size: 2.5rem;
-    margin-bottom: 0.5rem;
-    background: linear-gradient(to right, #818cf8, #c084fc);
-    background-clip: text;
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-  }
-
-  .header-section p {
-    color: var(--text-secondary);
-    font-size: 1.1rem;
-    margin-bottom: 1rem;
-  }
-
-  .header-logo {
-    max-width: 200px;
-    height: auto;
-    margin: 0 auto 1.5rem auto;
-    display: block;
-  }
-
-  .btn-logout {
-    background-color: transparent;
-    border: 1px solid var(--border-color);
-    color: var(--text-secondary);
-    padding: 0.5rem 1rem;
-    border-radius: 0.5rem;
-    font-size: 0.9rem;
-  }
-
-  .btn-logout:hover {
-    background-color: rgba(239, 68, 68, 0.1);
-    color: var(--error);
-    border-color: var(--error);
-  }
-
-  .form-wrapper {
-    padding: 2.5rem;
-    border-radius: 1.5rem;
-  }
-
-  .form-grid {
+  .page-header-row {
     display: flex;
-    flex-direction: column;
-    gap: 1.5rem;
-  }
-
-  .form-group {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 0.5rem;
-  }
-
-  @media (min-width: 768px) {
-    .form-group {
-      grid-template-columns: 200px 1fr;
-      align-items: center;
-      gap: 2rem;
-    }
-
-    .form-group.full-width {
-      align-items: flex-start;
-    }
-  }
-
-  label {
-    font-weight: 500;
-    font-size: 0.95rem;
-    color: var(--text-secondary);
-  }
-
-  label.required:after {
-    content: "*";
-    color: var(--error);
-    margin-left: 4px;
-  }
-
-  .checkbox-group {
-    display: flex;
-    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
     gap: 1rem;
-    padding: 0.5rem 0;
+    flex-wrap: wrap;
+    margin-bottom: 1.5rem;
   }
 
-  .checkbox-label {
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .btn-sync-quick {
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    font-weight: 400;
+    background: linear-gradient(135deg, #6366f1, #8b5cf6);
+    color: white;
+    border: none;
+    padding: 0.65rem 1.15rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.85rem;
+    font-weight: 600;
     cursor: pointer;
-    background: #ffffff;
-    padding: 0.5rem 1rem;
-    border-radius: 2rem;
-    border: 1px solid var(--border-color);
-    transition: all 0.2s;
+    box-shadow: 0 4px 14px rgba(99,102,241,0.35);
+    transition: all 0.2s ease;
   }
 
-  .checkbox-label:hover {
-    border-color: var(--primary);
-    background-color: #e5e7eb;
+  .btn-sync-quick:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 20px rgba(99,102,241,0.5);
+    filter: brightness(1.1);
   }
 
-  .divider {
-    height: 1px;
-    background-color: var(--border-color);
-    margin: 2.5rem 0;
-  }
-
-  .submit-actions {
-    display: flex;
-    justify-content: flex-end;
-    margin-top: 2rem;
-  }
-
-  .alert {
-    padding: 1rem;
-    border-radius: 0.5rem;
-    margin-top: 1.5rem;
-    font-weight: 500;
-    text-align: center;
-  }
-
-  .alert.error {
-    background-color: rgba(239, 68, 68, 0.1);
-    color: #fca5a5;
-    border: 1px solid var(--error);
-  }
-
-  .alert.success {
-    background-color: rgba(34, 197, 94, 0.1);
-    color: #86efac;
-    border: 1px solid var(--success);
-  }
-
-  button:disabled {
-    opacity: 0.7;
+  .btn-sync-quick:disabled {
+    opacity: 0.6;
     cursor: not-allowed;
+  }
+
+  .btn-new-prop {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: rgba(255,255,255,0.06);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    padding: 0.65rem 1.15rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: all 0.2s ease;
+  }
+
+  .btn-new-prop:hover {
+    background: rgba(255,255,255,0.12);
+    border-color: rgba(99,102,241,0.4);
+    color: white;
+  }
+
+  /* Sync notification banner */
+  .sync-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.875rem 1.25rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.88rem;
+    margin-bottom: 1.5rem;
+    animation: fadeIn 0.3s ease;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(-6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .sync-banner.success {
+    background: var(--success-bg);
+    border: 1px solid rgba(52,211,153,0.3);
+    color: var(--success);
+  }
+
+  .sync-banner.error {
+    background: var(--error-bg);
+    border: 1px solid rgba(248,113,113,0.3);
+    color: var(--error);
+  }
+
+  .loading-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    padding: 5rem 0;
+    color: var(--text-muted);
+  }
+
+  .loading-spinner {
+    width: 36px;
+    height: 36px;
+    border: 3px solid rgba(99, 102, 241, 0.2);
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  .btn-spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border: 2px solid rgba(255,255,255,0.3);
+    border-top-color: white;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Stat Card Subtitle Badges */
+  .stat-sub {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+  }
+
+  .badge-eb, .badge-manual {
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.15rem 0.4rem;
+    border-radius: 0.25rem;
+  }
+
+  .badge-eb {
+    background: rgba(99, 102, 241, 0.15);
+    color: #a5b4fc;
+    border: 1px solid rgba(99, 102, 241, 0.3);
+  }
+
+  .badge-manual {
+    background: rgba(167, 139, 250, 0.15);
+    color: #c084fc;
+    border: 1px solid rgba(167, 139, 250, 0.3);
+  }
+
+  /* Card Head */
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.875rem;
+  }
+
+  .card-head h3 {
+    font-size: 0.95rem;
+    font-weight: 600;
+  }
+
+  /* Bar chart */
+  .chart-legend-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+  }
+
+  .legend-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .bar-chart-wrapper {
+    width: 100%;
+    overflow: hidden;
+  }
+
+  .bar {
+    transition: fill 0.15s;
+  }
+
+  /* Donut chart */
+  .donut-wrapper {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.875rem;
+  }
+
+  .chart-empty {
+    color: var(--text-muted);
+    text-align: center;
+    padding: 3rem 0;
+    font-size: 0.9rem;
+  }
+
+  .donut-legend {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    max-height: 140px;
+    overflow-y: auto;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: background 0.15s;
+    font-size: 0.8rem;
+  }
+
+  .legend-item:hover,
+  .legend-active {
+    background: rgba(255,255,255,0.05);
+  }
+
+  .legend-label {
+    flex: 1;
+    color: var(--text-secondary);
+  }
+
+  .legend-count {
+    font-weight: 700;
+    color: var(--text-primary);
+    font-size: 0.78rem;
+  }
+
+  /* ===== INVENTORY SECTION ===== */
+  .inventory-section {
+    margin-top: 1.5rem;
+    border-radius: var(--radius-xl);
+    padding: 1.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  .inventory-header {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .inventory-title-group {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .inventory-title-group h2 {
+    font-size: 1.2rem;
+    font-weight: 700;
+  }
+
+  .inventory-count-tag {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    background: rgba(255,255,255,0.05);
+    padding: 0.25rem 0.65rem;
+    border-radius: 99px;
+    border: 1px solid var(--border-subtle);
+  }
+
+  .inventory-count-tag code {
+    color: #a5b4fc;
+    font-weight: 600;
+  }
+
+  .inventory-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .search-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+  }
+
+  .search-icon {
+    position: absolute;
+    left: 1rem;
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+
+  .search-input {
+    width: 100%;
+    padding: 0.75rem 2.5rem 0.75rem 2.75rem !important;
+    font-size: 0.9rem;
+    background: rgba(255,255,255,0.04) !important;
+    border: 1px solid var(--border-color) !important;
+    border-radius: var(--radius-sm);
+  }
+
+  .search-input:focus {
+    border-color: var(--primary) !important;
+    background: rgba(255,255,255,0.07) !important;
+  }
+
+  .search-clear-btn {
+    position: absolute;
+    right: 0.75rem;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-size: 1rem;
+    cursor: pointer;
+    padding: 0.25rem;
+  }
+
+  .search-clear-btn:hover {
+    color: var(--text-primary);
+  }
+
+  .filter-selects-row {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+
+  .filter-select {
+    padding: 0.5rem 0.85rem;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    font-family: inherit;
+    cursor: pointer;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+
+  .filter-select:focus {
+    border-color: var(--primary);
+    color: var(--text-primary);
+  }
+
+  /* Table styles */
+  .table-wrapper {
+    overflow-x: auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: rgba(0,0,0,0.15);
+  }
+
+  .inventory-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+    text-align: left;
+  }
+
+  .inventory-table th {
+    padding: 0.75rem 1rem;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    background: rgba(255,255,255,0.02);
+    border-bottom: 1px solid var(--border-subtle);
+    white-space: nowrap;
+  }
+
+  .inventory-table td {
+    padding: 0.85rem 1rem;
+    color: var(--text-secondary);
+    border-bottom: 1px solid rgba(255,255,255,0.03);
+    vertical-align: middle;
+  }
+
+  .prop-row {
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+
+  .prop-row:hover td {
+    background: rgba(99, 102, 241, 0.05);
+    color: var(--text-primary);
+  }
+
+  .prop-cell-main {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    min-width: 220px;
+  }
+
+  .prop-cell-thumb {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-sm);
+    object-fit: cover;
+    flex-shrink: 0;
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+
+  .prop-cell-no-thumb {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-sm);
+    background: rgba(255,255,255,0.05);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.2rem;
+    flex-shrink: 0;
+    border: 1px solid rgba(255,255,255,0.08);
+  }
+
+  .prop-cell-info {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .prop-cell-title {
+    font-weight: 600;
+    color: var(--text-primary);
+    font-size: 0.88rem;
+    line-height: 1.3;
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .prop-cell-agent {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+  }
+
+  .key-badge {
+    font-family: 'Courier New', monospace;
+    font-size: 0.78rem;
+    font-weight: 700;
+    background: var(--primary-light);
+    color: #a5b4fc;
+    padding: 0.2rem 0.5rem;
+    border-radius: 0.25rem;
+    white-space: nowrap;
+    border: 1px solid rgba(99,102,241,0.25);
+  }
+
+  .key-highlight {
+    background: rgba(245,158,11,0.2);
+    color: #fde68a;
+    border-color: rgba(245,158,11,0.5);
+  }
+
+  .key-badge.large {
+    font-size: 0.9rem;
+    padding: 0.35rem 0.75rem;
+  }
+
+  .type-pill {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    background: rgba(255,255,255,0.05);
+    padding: 0.15rem 0.5rem;
+    border-radius: 99px;
+  }
+
+  .source-badge {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.15rem 0.5rem;
+    border-radius: 0.25rem;
+    white-space: nowrap;
+  }
+
+  .source-easybroker {
+    background: rgba(99, 102, 241, 0.15);
+    color: #a5b4fc;
+    border: 1px solid rgba(99, 102, 241, 0.3);
+  }
+
+  .source-manual {
+    background: rgba(167, 139, 250, 0.15);
+    color: #c084fc;
+    border: 1px solid rgba(167, 139, 250, 0.3);
+  }
+
+  .op-badge {
+    font-size: 0.73rem;
+    font-weight: 600;
+    padding: 0.2rem 0.6rem;
+    border-radius: 2rem;
+    white-space: nowrap;
+  }
+
+  .op-venta {
+    background: rgba(99,102,241,0.15);
+    color: #a5b4fc;
+  }
+
+  .op-renta {
+    background: rgba(52,211,153,0.12);
+    color: #6ee7b7;
+  }
+
+  .colonia-text {
+    max-width: 180px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: inline-block;
+  }
+
+  .price-cell {
+    font-size: 0.9rem;
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+
+  .photos-count-badge {
+    font-size: 0.75rem;
+    background: rgba(255,255,255,0.06);
+    padding: 0.2rem 0.5rem;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    border: 1px solid var(--border-subtle);
+  }
+
+  .date-cell {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .btn-view-detail {
+    padding: 0.3rem 0.75rem;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .btn-view-detail:hover {
+    background: var(--primary);
+    color: white;
+    border-color: var(--primary);
+  }
+
+  /* Empty state */
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 3rem 1rem;
+    text-align: center;
+    color: var(--text-muted);
+  }
+
+  .btn-clear-filters {
+    padding: 0.4rem 0.9rem;
+    background: var(--primary);
+    color: white;
+    border: none;
+    border-radius: var(--radius-sm);
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+
+  /* Pagination */
+  .pagination-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+    padding-top: 0.5rem;
+  }
+
+  .page-size-picker {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+
+  .page-size-select {
+    padding: 0.35rem 0.6rem;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+
+  .pagination-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .page-info {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+  }
+
+  .page-info strong {
+    color: var(--text-primary);
+  }
+
+  .btn-page {
+    padding: 0.35rem 0.75rem;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .btn-page:hover:not(:disabled) {
+    background: rgba(255,255,255,0.12);
+  }
+
+  .btn-page:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  /* ===== PROPERTY DETAIL MODAL ===== */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.78);
+    backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    padding: 1.5rem;
+    animation: fadeIn 0.2s ease;
+  }
+
+  .modal-card {
+    width: 100%;
+    max-width: 720px;
+    max-height: 92vh;
+    border-radius: var(--radius-xl);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #111425 !important;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.7);
+  }
+
+  .modal-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 1.5rem;
+    border-bottom: 1px solid var(--border-subtle);
+    gap: 1rem;
+  }
+
+  .modal-badge-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .modal-header h2 {
+    font-size: 1.15rem;
+    font-weight: 700;
+    line-height: 1.3;
+    margin-bottom: 0.35rem;
+  }
+
+  .modal-location {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+  }
+
+  .modal-close-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.08);
+    border: none;
+    color: var(--text-secondary);
+    font-size: 1.1rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.15s;
+  }
+
+  .modal-close-btn:hover {
+    background: rgba(255,255,255,0.15);
+    color: white;
+  }
+
+  .modal-body {
+    padding: 1.5rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  /* Gallery styles */
+  .gallery-container {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .modal-image-wrap {
+    position: relative;
+    width: 100%;
+    height: 320px;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .modal-main-image {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #090a12;
+  }
+
+  .gallery-nav-btn {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    background: rgba(0,0,0,0.6);
+    color: white;
+    border: 1px solid rgba(255,255,255,0.2);
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    font-size: 1.4rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.15s;
+    backdrop-filter: blur(4px);
+  }
+
+  .gallery-nav-btn:hover {
+    background: rgba(99,102,241,0.85);
+    transform: translateY(-50%) scale(1.08);
+  }
+
+  .gallery-nav-btn.prev { left: 0.75rem; }
+  .gallery-nav-btn.next { right: 0.75rem; }
+
+  .gallery-counter {
+    position: absolute;
+    bottom: 0.75rem;
+    right: 0.75rem;
+    background: rgba(0,0,0,0.7);
+    color: white;
+    padding: 0.25rem 0.65rem;
+    border-radius: 99px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    backdrop-filter: blur(4px);
+    border: 1px solid rgba(255,255,255,0.15);
+  }
+
+  .thumbnails-strip {
+    display: flex;
+    gap: 0.5rem;
+    overflow-x: auto;
+    padding-bottom: 0.25rem;
+  }
+
+  .thumb-btn {
+    width: 60px;
+    height: 45px;
+    border-radius: var(--radius-xs, 4px);
+    overflow: hidden;
+    border: 2px solid transparent;
+    padding: 0;
+    background: #000;
+    cursor: pointer;
+    flex-shrink: 0;
+    opacity: 0.55;
+    transition: all 0.15s;
+  }
+
+  .thumb-btn:hover {
+    opacity: 0.9;
+  }
+
+  .thumb-btn.thumb-active {
+    opacity: 1;
+    border-color: var(--primary);
+    transform: scale(1.04);
+  }
+
+  .thumb-btn img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .modal-details-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.75rem;
+  }
+
+  .detail-box {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0.65rem 0.85rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+
+  .detail-label {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .detail-val {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .detail-val.price {
+    color: #34d399;
+    font-size: 1rem;
+  }
+
+  .modal-amenities {
+    background: rgba(255,255,255,0.02);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 1rem;
+  }
+
+  .modal-amenities h4 {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    margin-bottom: 0.65rem;
+  }
+
+  .amenities-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .amenity-tag {
+    font-size: 0.78rem;
+    background: rgba(99, 102, 241, 0.1);
+    color: #c7d2fe;
+    padding: 0.25rem 0.65rem;
+    border-radius: 99px;
+    border: 1px solid rgba(99, 102, 241, 0.2);
+  }
+
+  .modal-desc {
+    background: rgba(255,255,255,0.02);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 1rem;
+  }
+
+  .modal-desc h4 {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    margin-bottom: 0.5rem;
+  }
+
+  .modal-desc p {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+    white-space: pre-line;
+  }
+
+  .modal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.75rem;
+    padding: 1rem 1.5rem;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .btn-external {
+    padding: 0.65rem 1.25rem;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: 0.85rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition: all 0.15s;
+  }
+
+  .btn-external:hover {
+    background: rgba(255,255,255,0.12);
+  }
+
+  @media (max-width: 768px) {
+    .modal-details-grid {
+      grid-template-columns: repeat(2, 1fr);
+    }
+    .modal-image-wrap {
+      height: 240px;
+    }
   }
 </style>
