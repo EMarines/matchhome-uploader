@@ -27,6 +27,7 @@
   // Table Search & Filter State
   let searchQuery = $state('');
   let filterSource = $state('all'); // 'all' | 'easybroker' | 'manual'
+  let filterProcedencia = $state('all'); // 'all' | 'MH' | 'S1' | 'S2' | 'S3'
   let filterOperation = $state('all'); // 'all' | 'Venta' | 'Renta'
   let filterType = $state('all'); // 'all' | type
   let sortBy = $state('newest'); // 'newest' | 'oldest' | 'price_desc' | 'price_asc'
@@ -196,6 +197,15 @@
     // Filter by source
     if (filterSource !== 'all') {
       list = list.filter((p) => p._source === filterSource);
+    }
+
+    // Filter by procedencia
+    if (filterProcedencia !== 'all') {
+      list = list.filter((p) => {
+        const key = p.clavePropiedad || p.easybroker_id || '';
+        const proc = p.procedencia || (key.startsWith('S1-') ? 'S1' : key.startsWith('S2-') ? 'S2' : key.startsWith('S3-') ? 'S3' : (key.startsWith('MH-') ? 'MH' : ''));
+        return proc === filterProcedencia;
+      });
     }
 
     // Filter by operation
@@ -589,6 +599,15 @@
               <option value="manual">Manual</option>
             </select>
 
+            <!-- Procedencia / Red -->
+            <select bind:value={filterProcedencia} class="filter-select">
+              <option value="all">Red: Todas</option>
+              <option value="MH">Match Home (MH)</option>
+              <option value="S1">Sinergia 1 (S1)</option>
+              <option value="S2">Sinergia 2 (S2)</option>
+              <option value="S3">Sinergia 3 (S3)</option>
+            </select>
+
             <!-- Operación -->
             <select bind:value={filterOperation} class="filter-select">
               <option value="all">Operación: Todas</option>
@@ -622,7 +641,7 @@
             <tr>
               <th>Clave / ID</th>
               <th>Propiedad</th>
-              <th>Origen</th>
+              <th>Origen / Red</th>
               <th>Tipo</th>
               <th>Operación</th>
               <th>Colonia / Ubicación</th>
@@ -677,9 +696,20 @@
                     </div>
                   </td>
                   <td>
-                    <span class="source-badge source-{prop._source}">
-                      {isEB ? 'EasyBroker' : 'Manual'}
-                    </span>
+                    <div class="source-cell">
+                      <span class="source-badge source-{prop._source}">
+                        {isEB ? 'EasyBroker' : 'Manual'}
+                      </span>
+                      {#if prop.procedencia || (!isEB && prop.clavePropiedad)}
+                        {@const proc = prop.procedencia || (prop.clavePropiedad?.startsWith('S1-') ? 'S1' : prop.clavePropiedad?.startsWith('S2-') ? 'S2' : prop.clavePropiedad?.startsWith('S3-') ? 'S3' : 'MH')}
+                        <span class="badge-proc badge-proc-{proc.toLowerCase()}">{proc}</span>
+                      {/if}
+                      {#if prop.idCompaniaCaptadora}
+                        <span class="badge-comp" title="Captada por {prop.idCompaniaCaptadora}">
+                          🏢 {prop.idCompaniaCaptadora}
+                        </span>
+                      {/if}
+                    </div>
                   </td>
                   <td>
                     <span class="type-pill">{prop._displayType}</span>
@@ -779,6 +809,13 @@
                 <span class="source-badge source-{selectedProperty._source}">
                   {selectedProperty._source === 'easybroker' ? 'EasyBroker' : 'Manual'}
                 </span>
+                {#if selectedProperty.procedencia || (selectedProperty._source !== 'easybroker' && selectedProperty.clavePropiedad)}
+                  {@const pProc = selectedProperty.procedencia || (selectedProperty.clavePropiedad?.startsWith('S1-') ? 'S1' : selectedProperty.clavePropiedad?.startsWith('S2-') ? 'S2' : selectedProperty.clavePropiedad?.startsWith('S3-') ? 'S3' : 'MH')}
+                  <span class="badge-proc badge-proc-{pProc.toLowerCase()}">{selectedProperty.procedenciaNombre || pProc}</span>
+                {/if}
+                {#if selectedProperty.idCompaniaCaptadora}
+                  <span class="badge-comp">🏢 {selectedProperty.idCompaniaCaptadora}</span>
+                {/if}
                 <span class="op-badge op-venta">
                   {selectedProperty.tipoOperacion === 'sale' ? 'Venta' : selectedProperty.tipoOperacion === 'rental' ? 'Renta' : selectedProperty.tipoOperacion}
                 </span>
@@ -1402,6 +1439,13 @@
     border-radius: 99px;
   }
 
+  .source-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    align-items: flex-start;
+  }
+
   .source-badge {
     font-size: 0.72rem;
     font-weight: 600;
@@ -1420,6 +1464,52 @@
     background: rgba(167, 139, 250, 0.15);
     color: #c084fc;
     border: 1px solid rgba(167, 139, 250, 0.3);
+  }
+
+  .badge-proc {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 0.12rem 0.45rem;
+    border-radius: 0.25rem;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+  }
+
+  .badge-proc-mh {
+    background: rgba(99, 102, 241, 0.2);
+    color: #818cf8;
+    border: 1px solid rgba(99, 102, 241, 0.35);
+  }
+
+  .badge-proc-s1 {
+    background: rgba(16, 185, 129, 0.2);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+  }
+
+  .badge-proc-s2 {
+    background: rgba(6, 182, 212, 0.2);
+    color: #22d3ee;
+    border: 1px solid rgba(6, 182, 212, 0.35);
+  }
+
+  .badge-proc-s3 {
+    background: rgba(245, 158, 11, 0.2);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+  }
+
+  .badge-comp {
+    font-size: 0.68rem;
+    font-weight: 500;
+    color: #cbd5e1;
+    background: rgba(255, 255, 255, 0.07);
+    padding: 0.1rem 0.35rem;
+    border-radius: 0.2rem;
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .op-badge {

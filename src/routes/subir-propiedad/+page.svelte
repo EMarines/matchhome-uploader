@@ -11,18 +11,40 @@
   import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
   import ImageUploader from '$lib/components/ImageUploader.svelte';
   import DropdownSelect from '$lib/components/DropdownSelect.svelte';
+  // Selector inteligente de contactos inmobiliarios
+  import ContactSelector from '$lib/components/ContactSelector.svelte';
 
   let isSubmitting = $state(false);
   /** @type {string | null} */ let uploadStatus = $state(null);
   /** @type {string | null} */ let uploadError = $state(null);
+  /** @type {{ clavePropiedad: string; titulo: string; procedenciaNombre: string; idCompaniaCaptadora?: string } | null} */
+  let lastSavedProperty = $state(null);
   /** @type {File[]} */ let selectedImages = $state([]);
   /** @type {HTMLFormElement | null} */ let formElement = $state(null);
 
+  // Estados para Generación con IA
+  let isGeneratingAI = $state(false);
+  /** @type {string | null} */ let aiGenerationStatus = $state(null);
+  /** @type {string | null} */ let aiError = $state(null);
+
   /** @type {Record<string, any>} */
-  const formData = $state({});
+  const formData = $state({
+    procedencia: 'MH',
+    idCompaniaCaptadora: 'Match Home',
+    tipoOperacion: 'Venta',
+    tipoPropiedad: 'Casa',
+    amenidades: []
+  });
 
   const formSchema = {
     fields: [
+      {
+        name: 'idCompaniaCaptadora',
+        label: 'ID / Nombre de la Compañía Captadora',
+        type: 'contact-select',
+        required: false,
+        placeholder: 'Buscar agente o inmobiliaria...',
+      },
       {
         name: 'tipoOperacion',
         label: 'Tipo de operación',
@@ -133,14 +155,16 @@
           { label: 'Norte', value: 'Norte' },
           { label: 'Noroeste', value: 'Noroeste' },
           { label: 'Noreste', value: 'Noreste' },
+          { label: 'Este', value: 'Este' },
+          { label: 'Oeste', value: 'Oeste' },
           { label: 'Centronorte', value: 'Centronorte' },
           { label: 'Centrosur', value: 'Centrosur' },
           { label: 'Suroeste', value: 'Suroeste' },
           { label: 'Sureste', value: 'Sureste' },
         ],
       },
-      { name: 'descripcion', label: 'Descripción', type: 'textarea', maxLength: 1500 },
       { name: 'titulo', label: 'Título', type: 'text', maxLength: 70 },
+      { name: 'descripcion', label: 'Descripción', type: 'textarea', maxLength: 3000 },
     ],
   };
 
@@ -162,20 +186,95 @@
     }
   }
 
-  /** @returns {Promise<string>} */
-  async function generatePropertyKey() {
+  /** 
+   * @param {string} [prefix]
+   * @returns {Promise<string>} 
+   */
+  async function generatePropertyKey(prefix = 'MH') {
     const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const cleanPrefix = (prefix || 'MH').toUpperCase();
     const maxAttempts = 10;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const l1 = letters[Math.floor(Math.random() * letters.length)];
       const l2 = letters[Math.floor(Math.random() * letters.length)];
       const nums = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
-      const key = `MH-${l1}${l2}${nums}`;
+      const key = `${cleanPrefix}-${l1}${l2}${nums}`;
       const q = query(collection(db, 'properties'), where('clavePropiedad', '==', key));
       const snap = await getDocs(q);
       if (snap.empty) return key;
     }
     throw new Error('No se pudo generar una clave única. Intenta de nuevo.');
+  }
+
+  async function generateDescriptionWithAI() {
+    isGeneratingAI = true;
+    aiError = null;
+    aiGenerationStatus = 'Consultando datos del inmueble e investigando la colonia...';
+
+    try {
+      const payload = {
+        tipoPropiedad: formData.tipoPropiedad || 'Propiedad',
+        tipoOperacion: formData.tipoOperacion || 'Venta',
+        precio: formData.precio || '',
+        moneda: formData.moneda || 'MXN',
+        colonia: formData.colonia || '',
+        ubicacion: formData.ubicacion || '',
+        recamaras: formData.recamaras || '',
+        banos: formData.banos || '',
+        mediosBanos: formData.mediosBanos || '',
+        estacionamientos: formData.estacionamientos || '',
+        terreno: formData.terreno || '',
+        construccion: formData.construccion || '',
+        condicion: formData.condicion || '',
+        amenidades: Array.isArray(formData.amenidades) ? formData.amenidades : [],
+        descripcionPrevia: formData.descripcion || '',
+        companiaCaptadora: formData.idCompaniaCaptadora || ''
+      };
+
+      const res = await fetch('/api/generate-description', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      const result = await res.json();
+      if (!result.success) {
+        throw new Error(result.error || 'No se pudo generar la descripción.');
+      }
+
+      if (result.title) {
+        formData.titulo = result.title;
+      }
+      formData.descripcion = result.description;
+      aiGenerationStatus = '¡Título y descripción generados exitosamente con investigación de colonia!';
+      setTimeout(() => {
+        aiGenerationStatus = null;
+      }, 5000);
+    } catch (e) {
+      console.error('Error al generar con IA:', e);
+      const err = /** @type {Error} */ (e);
+      aiError = err.message || 'Error al conectar con la IA.';
+    } finally {
+      isGeneratingAI = false;
+    }
+  }
+
+  function resetForm() {
+    lastSavedProperty = null;
+    uploadStatus = null;
+    uploadError = null;
+    if (formElement) formElement.reset();
+    Object.keys(formData).forEach((k) => {
+      if (k !== 'procedencia' && k !== 'tipoOperacion' && k !== 'tipoPropiedad') {
+        formData[k] = undefined;
+      }
+    });
+    formData.procedencia = 'MH';
+    formData.idCompaniaCaptadora = 'Match Home';
+    formData.tipoOperacion = 'Venta';
+    formData.tipoPropiedad = 'Casa';
+    formData.amenidades = [];
+    selectedImages = [];
   }
 
   /** @param {Event} e */
@@ -186,8 +285,17 @@
     uploadError = null;
 
     try {
-      uploadStatus = 'Generando clave de propiedad...';
-      const clavePropiedad = await generatePropertyKey();
+      uploadStatus = 'Generando clave con procedencia...';
+      const procedenciaCode = formData.procedencia || 'MH';
+      const procedenciaLabels = {
+        'MH': 'Match Home (MH)',
+        'S1': 'Sinergia 1 (S1)',
+        'S2': 'Sinergia 2 (S2)',
+        'S3': 'Sinergia 3 (S3)',
+      };
+      const procedenciaNombre = procedenciaLabels[procedenciaCode] ?? procedenciaCode;
+      const idCompaniaCaptadora = formData.idCompaniaCaptadora ? String(formData.idCompaniaCaptadora).trim() : '';
+      const clavePropiedad = await generatePropertyKey(procedenciaCode);
 
       const imageUrls = [];
       if (selectedImages.length > 0) {
@@ -215,6 +323,11 @@
         public_id: clavePropiedad,
         easybroker_id: clavePropiedad,
         source: 'manual',
+
+        procedencia: procedenciaCode,
+        procedenciaNombre,
+        idCompaniaCaptadora,
+        companiaCaptadora: idCompaniaCaptadora,
 
         title: formData.titulo ?? '',
         description: formData.descripcion ?? '',
@@ -265,13 +378,25 @@
         syncedAt: serverTimestamp(),
       });
 
-      uploadStatus = `✅ ¡Propiedad subida exitosamente! Clave: ${clavePropiedad}`;
+      lastSavedProperty = {
+        clavePropiedad,
+        titulo: formData.titulo || 'Sin título',
+        procedenciaNombre,
+        idCompaniaCaptadora,
+      };
+      uploadStatus = `¡Propiedad subida exitosamente! Clave: ${clavePropiedad}`;
+
       if (formElement) formElement.reset();
-      Object.keys(formData).forEach((k) => (formData[k] = undefined));
+      Object.keys(formData).forEach((k) => {
+        if (k !== 'procedencia' && k !== 'tipoOperacion' && k !== 'tipoPropiedad') {
+          formData[k] = undefined;
+        }
+      });
+      formData.procedencia = procedenciaCode;
+      formData.tipoOperacion = 'Venta';
+      formData.tipoPropiedad = 'Casa';
       formData.amenidades = [];
       selectedImages = [];
-
-      setTimeout(() => { uploadStatus = null; }, 10000);
     } catch (err) {
       console.error(err);
       const error = /** @type {Error} */ (err);
@@ -304,7 +429,15 @@
           >
             <label for={field.name} class:required={field.required !== false}>{field.label}</label>
 
-            {#if field.type === 'text' || field.type === 'number'}
+            {#if field.type === 'contact-select'}
+              <ContactSelector
+                bind:value={formData[field.name]}
+                placeholder={field.placeholder}
+                onSelectProcedencia={(proc) => {
+                  formData.procedencia = proc;
+                }}
+              />
+            {:else if field.type === 'text' || field.type === 'number'}
               <input
                 type={field.type}
                 id={field.name}
@@ -314,14 +447,51 @@
                 required={field.required !== false}
               />
             {:else if field.type === 'textarea'}
-              <textarea
-                id={field.name}
-                bind:value={formData[field.name]}
-                maxlength={field.maxLength}
-                rows="4"
-                placeholder={field.label}
-                required={field.required !== false}
-              ></textarea>
+              <div class="textarea-container">
+                <div class="textarea-header">
+                  <span class="textarea-hint">Puedes ingresar tus notas clave y enriquecerlas con la IA</span>
+                  <button
+                    type="button"
+                    class="btn-generate-ai"
+                    disabled={isGeneratingAI}
+                    onclick={generateDescriptionWithAI}
+                  >
+                    {#if isGeneratingAI}
+                      <span class="ai-spinner"></span>
+                      Analizando colonia y redactando...
+                    {:else}
+                      ✨ Generar Título y Descripción con IA
+                    {/if}
+                  </button>
+                </div>
+
+                <textarea
+                  id={field.name}
+                  bind:value={formData[field.name]}
+                  maxlength={field.maxLength}
+                  rows="7"
+                  placeholder={field.label}
+                  required={field.required !== false}
+                ></textarea>
+
+                <div class="textarea-footer">
+                  <span class="char-count">
+                    {(formData[field.name]?.length || 0).toLocaleString('es-MX')} / {(field.maxLength || 3000).toLocaleString('es-MX')} caracteres
+                  </span>
+                </div>
+
+                {#if aiGenerationStatus}
+                  <div class="ai-status-msg success">
+                    ✅ {aiGenerationStatus}
+                  </div>
+                {/if}
+
+                {#if aiError}
+                  <div class="ai-status-msg error">
+                    ⚠️ {aiError}
+                  </div>
+                {/if}
+              </div>
             {:else if field.type === 'radio'}
               <DropdownSelect
                 options={field.options}
@@ -356,15 +526,43 @@
         <div class="alert error">{uploadError}</div>
       {/if}
 
-      {#if uploadStatus}
-        <div class="alert success">{uploadStatus}</div>
+      {#if lastSavedProperty}
+        <div class="success-card glass">
+          <div class="success-header">
+            <span class="success-icon">🎉</span>
+            <div>
+              <h3>¡Propiedad publicada con éxito!</h3>
+              <p class="success-subtitle">Registrada correctamente en la base de datos de MatchHome.</p>
+            </div>
+          </div>
+
+          <div class="success-details">
+            <div class="detail-badge-row">
+              <span class="badge-clave">{lastSavedProperty.clavePropiedad}</span>
+              <span class="badge-procedencia">{lastSavedProperty.procedenciaNombre}</span>
+              {#if lastSavedProperty.idCompaniaCaptadora}
+                <span class="badge-compania">🏢 {lastSavedProperty.idCompaniaCaptadora}</span>
+              {/if}
+            </div>
+            <p class="detail-title">{lastSavedProperty.titulo}</p>
+          </div>
+
+          <div class="success-actions">
+            <a href="/" class="btn-secondary">
+              📊 Ver en Dashboard
+            </a>
+            <button type="button" class="btn-primary" onclick={resetForm}>
+              ➕ Subir otra propiedad
+            </button>
+          </div>
+        </div>
       {/if}
 
       <div class="submit-actions">
         <button type="submit" class="btn-primary" disabled={isSubmitting}>
           {#if isSubmitting}
             <span class="btn-spinner"></span>
-            Subiendo...
+            Subiendo a Firebase...
           {:else}
             🚀 Publicar Propiedad
           {/if}
@@ -375,6 +573,99 @@
 </div>
 
 <style>
+  /* === AI Description Generator Styles === */
+  .textarea-container {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: 100%;
+  }
+
+  .textarea-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 0.25rem;
+  }
+
+  .textarea-hint {
+    font-size: 0.78rem;
+    color: var(--text-muted, #64748b);
+  }
+
+  .textarea-footer {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    margin-top: -0.25rem;
+  }
+
+  .char-count {
+    font-size: 0.74rem;
+    color: var(--text-muted, #64748b);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .btn-generate-ai {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.42rem 0.95rem;
+    border-radius: var(--radius-sm, 0.5rem);
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.25), rgba(168, 85, 247, 0.25));
+    border: 1px solid rgba(168, 85, 247, 0.45);
+    color: #e9d5ff;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+  }
+
+  .btn-generate-ai:hover:not(:disabled) {
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.45), rgba(168, 85, 247, 0.45));
+    border-color: #c084fc;
+    color: #ffffff;
+    box-shadow: 0 0 16px rgba(168, 85, 247, 0.35);
+    transform: translateY(-1px);
+  }
+
+  .btn-generate-ai:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+  }
+
+  .ai-spinner {
+    display: inline-block;
+    width: 13px;
+    height: 13px;
+    border: 2px solid rgba(255, 255, 255, 0.25);
+    border-top-color: #c084fc;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+  }
+
+  .ai-status-msg {
+    font-size: 0.82rem;
+    padding: 0.5rem 0.85rem;
+    border-radius: var(--radius-sm, 0.4rem);
+    animation: fadeIn 0.2s ease;
+    line-height: 1.4;
+  }
+
+  .ai-status-msg.success {
+    background: rgba(16, 185, 129, 0.15);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.3);
+  }
+
+  .ai-status-msg.error {
+    background: rgba(239, 68, 68, 0.12);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.3);
+  }
+
   .btn-spinner {
     display: inline-block;
     width: 14px;
@@ -388,4 +679,112 @@
   }
 
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  .success-card {
+    margin-top: 1.5rem;
+    padding: 1.5rem;
+    border-radius: var(--radius-md);
+    background: rgba(16, 185, 129, 0.08);
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    animation: fadeIn 0.3s ease-out;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(-6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .success-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .success-icon {
+    font-size: 2rem;
+  }
+
+  .success-header h3 {
+    font-size: 1.15rem;
+    color: #34d399;
+    margin: 0;
+  }
+
+  .success-subtitle {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    margin: 0.15rem 0 0 0;
+  }
+
+  .success-details {
+    background: rgba(0, 0, 0, 0.25);
+    padding: 0.85rem 1.15rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .detail-badge-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .badge-clave {
+    font-family: monospace;
+    font-weight: 700;
+    font-size: 0.85rem;
+    padding: 0.2rem 0.55rem;
+    background: rgba(99, 102, 241, 0.25);
+    color: #a5b4fc;
+    border: 1px solid rgba(99, 102, 241, 0.4);
+    border-radius: 0.25rem;
+    letter-spacing: 0.05em;
+  }
+
+  .badge-procedencia {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.2rem 0.55rem;
+    background: rgba(52, 211, 153, 0.2);
+    color: #34d399;
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    border-radius: 0.25rem;
+  }
+
+  .badge-compania {
+    font-size: 0.75rem;
+    font-weight: 500;
+    padding: 0.2rem 0.55rem;
+    background: rgba(245, 158, 11, 0.15);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    border-radius: 0.25rem;
+  }
+
+  .detail-title {
+    font-size: 0.95rem;
+    font-weight: 500;
+    color: var(--text-primary);
+    margin: 0;
+  }
+
+  .success-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 0.25rem;
+  }
+
+  .success-actions .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    text-decoration: none;
+    font-size: 0.9rem;
+  }
 </style>
