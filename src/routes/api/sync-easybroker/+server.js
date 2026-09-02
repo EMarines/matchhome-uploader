@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { EASYBROKER_API_KEY } from '$env/static/private';
+import { env } from '$env/dynamic/private';
 
 const EB_BASE = 'https://api.easybroker.com/v1/properties';
 const LIMIT = 50;
@@ -33,12 +33,14 @@ async function fetchWithRetry(url, headers, retries = 3, delay = 350) {
 /** @type {import('./$types').RequestHandler} */
 export async function GET() {
   try {
-    if (!EASYBROKER_API_KEY) {
+    const easyBrokerApiKey = env.EASYBROKER_API_KEY || process.env.EASYBROKER_API_KEY || '';
+
+    if (!easyBrokerApiKey) {
       return json({ error: 'API key de EasyBroker no configurada en el servidor.' }, { status: 500 });
     }
 
     const headers = {
-      'X-Authorization': EASYBROKER_API_KEY,
+      'X-Authorization': easyBrokerApiKey,
       'accept': 'application/json',
     };
 
