@@ -801,7 +801,7 @@
       {@const currentImg = galleryImages[activeImageIndex] || galleryImages[0] || selectedProperty.imagenPrincipal || ''}
 
       <div class="modal-backdrop" onclick={() => selectedProperty = null} role="presentation">
-        <div class="modal-card glass" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div class="modal-card glass" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.key === 'Escape' && (selectedProperty = null)} role="dialog" aria-modal="true" tabindex="-1">
           <div class="modal-header">
             <div>
               <div class="modal-badge-row">
