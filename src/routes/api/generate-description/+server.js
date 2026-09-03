@@ -1,5 +1,33 @@
 import { json } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
+import fs from 'node:fs';
+import path from 'node:path';
+
+function getSecret(keyName) {
+  if (env && env[keyName]) return env[keyName];
+  if (process.env && process.env[keyName]) return process.env[keyName];
+  
+  // Fallback a lectura directa de archivo .env en disco
+  try {
+    const possiblePaths = [
+      path.resolve(process.cwd(), '.env'),
+      path.resolve(process.cwd(), 'MatchHomeProperties', '.env'),
+      'C:\\Users\\Propietario\\Web Projects\\ATAIR SGI\\MatchHomeProperties\\.env'
+    ];
+    for (const p of possiblePaths) {
+      if (fs.existsSync(p)) {
+        const content = fs.readFileSync(p, 'utf8');
+        const match = content.match(new RegExp(`^${keyName}=["']?(.*?)["']?$`, 'm'));
+        if (match && match[1] && match[1].trim()) {
+          return match[1].trim();
+        }
+      }
+    }
+  } catch (e) {
+    console.error(`Error leyendo variable ${keyName} desde disco:`, e);
+  }
+  return '';
+}
 
 /** @type {import('./$types').RequestHandler} */
 export async function POST({ request }) {
@@ -24,8 +52,8 @@ export async function POST({ request }) {
       companiaCaptadora = ''
     } = body;
 
-    const geminiKey = env.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
-    const openAiKey = env.OPENAI_API_KEY || process.env.OPENAI_API_KEY || '';
+    const geminiKey = getSecret('GEMINI_API_KEY');
+    const openAiKey = getSecret('OPENAI_API_KEY');
 
     if (!geminiKey && !openAiKey) {
       return json({
@@ -94,79 +122,85 @@ Debes responder ÚNICAMENTE con un objeto JSON válido con esta estructura:
 `;
 
     let rawResponse = '';
+    let geminiError = null;
 
-    // 1. Try Gemini first
+    // 1. Intentar con Gemini si hay GEMINI_API_KEY
     if (geminiKey) {
-      let response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${geminiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: promptText }] }],
-          generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens: 1500
-          }
-        })
-      });
+      const geminiModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+      for (const model of geminiModels) {
+        try {
+          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: promptText }] }],
+              generationConfig: {
+                temperature: 0.7,
+                maxOutputTokens: 1500
+              }
+            })
+          });
 
-      if (!response.ok) {
-        // Fallback to gemini-3.5-flash
-        response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${geminiKey}`, {
+          if (response.ok) {
+            const data = await response.json();
+            rawResponse = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+            if (rawResponse) break;
+          } else {
+            const errText = await response.text();
+            geminiError = `Gemini (${model}) error: ${errText}`;
+          }
+        } catch (e) {
+          geminiError = `Gemini fetch error: ${e.message}`;
+        }
+      }
+    }
+
+    // 2. Si no hay respuesta de Gemini o falló, intentar con OpenAI si hay OPENAI_API_KEY
+    if (!rawResponse && openAiKey) {
+      try {
+        const response = await fetch('https://api.openai.com/v1/chat/completions', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${openAiKey}`
+          },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: promptText }] }],
-            generationConfig: {
-              temperature: 0.7,
-              maxOutputTokens: 1500
-            }
+            model: 'gpt-4o-mini',
+            response_format: { type: 'json_object' },
+            messages: [
+              {
+                role: 'system',
+                content: 'Eres un redactor inmobiliario profesional de élite en Chihuahua, México. Respondes exclusivamente en JSON con { title, description }.'
+              },
+              {
+                role: 'user',
+                content: promptText
+              }
+            ],
+            temperature: 0.7,
+            max_tokens: 1200
           })
         });
+
+        if (response.ok) {
+          const data = await response.json();
+          rawResponse = data.choices?.[0]?.message?.content || '';
+        } else {
+          const errData = await response.text();
+          throw new Error(`Error en API de OpenAI: ${errData}`);
+        }
+      } catch (err) {
+        if (!rawResponse && geminiError) {
+          throw new Error(`Fallo en Gemini (${geminiError}) y en OpenAI (${err.message})`);
+        }
+        throw err;
       }
-
-      if (!response.ok) {
-        const errData = await response.text();
-        throw new Error(`Error en API de Gemini: ${errData}`);
-      }
-
-      const data = await response.json();
-      rawResponse = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    } else if (openAiKey) {
-      // 2. OpenAI GPT-4o-mini
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${openAiKey}`
-        },
-        body: JSON.stringify({
-          model: 'gpt-4o-mini',
-          response_format: { type: 'json_object' },
-          messages: [
-            {
-              role: 'system',
-              content: 'Eres un redactor inmobiliario profesional de élite en Chihuahua, México. Respondes exclusivamente en JSON con { title, description }.'
-            },
-            {
-              role: 'user',
-              content: promptText
-            }
-          ],
-          temperature: 0.7,
-          max_tokens: 1200
-        })
-      });
-
-      if (!response.ok) {
-        const errData = await response.text();
-        throw new Error(`Error en API de OpenAI: ${errData}`);
-      }
-
-      const data = await response.json();
-      rawResponse = data.choices?.[0]?.message?.content || '';
     }
 
     if (!rawResponse) {
+      if (geminiError) {
+        throw new Error(`No se pudo generar contenido con IA: ${geminiError}`);
+      }
       throw new Error('La IA no devolvió contenido.');
     }
 
