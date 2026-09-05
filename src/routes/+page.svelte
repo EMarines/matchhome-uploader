@@ -12,6 +12,7 @@
 
   let totalProperties = $state(0);
   let totalManual = $state(0);
+  let totalSynergy = $state(0);
   let totalEasyBroker = $state(0);
   let allProperties = $state(/** @type {any[]} */ ([]));
 
@@ -76,14 +77,25 @@
       const typeCounts = {};
 
       let manualCount = 0;
+      let synergyCount = 0;
       let ebCount = 0;
 
       const processed = snap.docs.map((d) => {
         const data = d.data();
-        const isEB = data.source === 'easybroker' || d.id.startsWith('EB-') || Boolean(data.easybroker_id);
-        const docSource = isEB ? 'easybroker' : 'manual';
+        const rawKey = String(data.public_id || data.clavePropiedad || d.id || '');
+        const ebId = data.easybroker_id ? String(data.easybroker_id) : '';
+        
+        // Es EasyBroker sólo si tiene clave o ID que comience con EB- o su source explícito sea 'easybroker'
+        const isEB = data.source === 'easybroker' || d.id.startsWith('EB-') || rawKey.startsWith('EB-') || ebId.startsWith('EB-');
+        
+        // Es Sinergia si su source es synergy o su clave / procedencia es S1, S2, S3
+        const proc = data.procedencia || (rawKey.startsWith('S1-') ? 'S1' : rawKey.startsWith('S2-') ? 'S2' : rawKey.startsWith('S3-') ? 'S3' : '');
+        const isSynergy = !isEB && (data.source === 'synergy' || proc === 'S1' || proc === 'S2' || proc === 'S3');
+        
+        const docSource = isEB ? 'easybroker' : (isSynergy ? 'synergy' : 'manual');
 
         if (docSource === 'easybroker') ebCount++;
+        else if (docSource === 'synergy') synergyCount++;
         else manualCount++;
 
         // Resolve the best date object available
@@ -120,6 +132,7 @@
       });
 
       totalManual = manualCount;
+      totalSynergy = synergyCount;
       totalEasyBroker = ebCount;
       totalProperties = processed.length;
 
@@ -389,7 +402,10 @@
         <div class="stat-label">Total Propiedades</div>
         <div class="stat-sub">
           <span class="badge-eb">EasyBroker {totalEasyBroker}</span>
-          <span class="badge-manual">Manual {totalManual}</span>
+          <span class="badge-manual">Manual Directa {totalManual}</span>
+          {#if totalSynergy > 0}
+            <span class="badge-synergy">Sinergias {totalSynergy}</span>
+          {/if}
         </div>
       </div>
       <div class="stat-card" style="--card-color: #34d399;">
@@ -596,7 +612,8 @@
             <select bind:value={filterSource} class="filter-select">
               <option value="all">Origen: Todos</option>
               <option value="easybroker">EasyBroker</option>
-              <option value="manual">Manual</option>
+              <option value="manual">Manual Directa</option>
+              <option value="synergy">Sinergias</option>
             </select>
 
             <!-- Procedencia / Red -->
@@ -698,15 +715,20 @@
                   <td>
                     <div class="source-cell">
                       <span class="source-badge source-{prop._source}">
-                        {isEB ? 'EasyBroker' : 'Manual'}
+                        {isEB ? 'EasyBroker' : (prop._source === 'synergy' ? 'Sinergia' : 'Manual')}
                       </span>
                       {#if prop.procedencia || (!isEB && prop.clavePropiedad)}
                         {@const proc = prop.procedencia || (prop.clavePropiedad?.startsWith('S1-') ? 'S1' : prop.clavePropiedad?.startsWith('S2-') ? 'S2' : prop.clavePropiedad?.startsWith('S3-') ? 'S3' : 'MH')}
                         <span class="badge-proc badge-proc-{proc.toLowerCase()}">{proc}</span>
                       {/if}
-                      {#if prop.idCompaniaCaptadora}
-                        <span class="badge-comp" title="Captada por {prop.idCompaniaCaptadora}">
-                          🏢 {prop.idCompaniaCaptadora}
+                      {#if prop.idCompaniaCaptadora || prop.companiaCaptadora}
+                        <span class="badge-comp" title="Captada por {prop.companiaCaptadora || prop.idCompaniaCaptadora}">
+                          🏢 {prop.companiaCaptadora || prop.idCompaniaCaptadora}
+                        </span>
+                      {/if}
+                      {#if prop.telefonoContactoCaptador}
+                        <span class="badge-comp-phone" title="Teléfono captador: {prop.telefonoContactoCaptador}">
+                          📞 {prop.telefonoContactoCaptador}
                         </span>
                       {/if}
                     </div>
@@ -807,14 +829,17 @@
               <div class="modal-badge-row">
                 <span class="key-badge large">{selectedProperty.easybroker_id ?? selectedProperty.clavePropiedad ?? selectedProperty.id}</span>
                 <span class="source-badge source-{selectedProperty._source}">
-                  {selectedProperty._source === 'easybroker' ? 'EasyBroker' : 'Manual'}
+                  {selectedProperty._source === 'easybroker' ? 'EasyBroker' : (selectedProperty._source === 'synergy' ? 'Sinergia' : 'Manual Directa')}
                 </span>
                 {#if selectedProperty.procedencia || (selectedProperty._source !== 'easybroker' && selectedProperty.clavePropiedad)}
                   {@const pProc = selectedProperty.procedencia || (selectedProperty.clavePropiedad?.startsWith('S1-') ? 'S1' : selectedProperty.clavePropiedad?.startsWith('S2-') ? 'S2' : selectedProperty.clavePropiedad?.startsWith('S3-') ? 'S3' : 'MH')}
                   <span class="badge-proc badge-proc-{pProc.toLowerCase()}">{selectedProperty.procedenciaNombre || pProc}</span>
                 {/if}
-                {#if selectedProperty.idCompaniaCaptadora}
-                  <span class="badge-comp">🏢 {selectedProperty.idCompaniaCaptadora}</span>
+                {#if selectedProperty.idCompaniaCaptadora || selectedProperty.companiaCaptadora}
+                  <span class="badge-comp">🏢 {selectedProperty.companiaCaptadora || selectedProperty.idCompaniaCaptadora}</span>
+                {/if}
+                {#if selectedProperty.telefonoContactoCaptador}
+                  <span class="badge-comp-phone">📞 {selectedProperty.telefonoContactoCaptador}</span>
                 {/if}
                 <span class="op-badge op-venta">
                   {selectedProperty.tipoOperacion === 'sale' ? 'Venta' : selectedProperty.tipoOperacion === 'rental' ? 'Renta' : selectedProperty.tipoOperacion}
@@ -913,6 +938,22 @@
                 <span class="detail-label">Agente</span>
                 <span class="detail-val">{selectedProperty.agente ?? selectedProperty.agent ?? '—'}</span>
               </div>
+              {#if selectedProperty.nombreContactoCaptador || selectedProperty.companiaCaptadora || selectedProperty.idCompaniaCaptadora}
+                <div class="detail-box">
+                  <span class="detail-label">Inmobiliaria / Captador</span>
+                  <span class="detail-val" style="color: #fbbf24;">{selectedProperty.companiaCaptadora || selectedProperty.idCompaniaCaptadora} {selectedProperty.nombreContactoCaptador ? `(${selectedProperty.nombreContactoCaptador})` : ''}</span>
+                </div>
+              {/if}
+              {#if selectedProperty.telefonoContactoCaptador}
+                <div class="detail-box">
+                  <span class="detail-label">Teléfono Captador</span>
+                  <span class="detail-val">
+                    <a href="https://wa.me/52{String(selectedProperty.telefonoContactoCaptador).replace(/\D/g, '')}" target="_blank" rel="noopener noreferrer" style="color: #38bdf8; text-decoration: none; font-weight: 600;">
+                      📞 {selectedProperty.telefonoContactoCaptador} (WhatsApp ↗)
+                    </a>
+                  </span>
+                </div>
+              {/if}
               <div class="detail-box" style="grid-column: span 2;">
                 <span class="detail-label">Total de Fotos</span>
                 <span class="detail-val" style="color: #60a5fa;">{galleryImages.length} fotos disponibles</span>
@@ -1088,7 +1129,7 @@
     margin-top: 0.5rem;
   }
 
-  .badge-eb, .badge-manual {
+  .badge-eb, .badge-manual, .badge-synergy {
     font-size: 0.68rem;
     font-weight: 600;
     padding: 0.15rem 0.4rem;
@@ -1105,6 +1146,12 @@
     background: rgba(167, 139, 250, 0.15);
     color: #c084fc;
     border: 1px solid rgba(167, 139, 250, 0.3);
+  }
+
+  .badge-synergy {
+    background: rgba(16, 185, 129, 0.15);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.3);
   }
 
   /* Card Head */
@@ -1464,6 +1511,24 @@
     background: rgba(167, 139, 250, 0.15);
     color: #c084fc;
     border: 1px solid rgba(167, 139, 250, 0.3);
+  }
+
+  .source-synergy {
+    background: rgba(16, 185, 129, 0.15);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.3);
+  }
+
+  .badge-comp-phone {
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    padding: 0.08rem 0.35rem;
+    border-radius: 0.2rem;
+    font-family: monospace;
+    white-space: nowrap;
   }
 
   .badge-proc {

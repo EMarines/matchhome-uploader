@@ -1,4 +1,4 @@
-﻿<script>
+<script>
   import { db } from '$lib/firebase/client';
   import { collection, getDocs } from 'firebase/firestore';
 
@@ -9,6 +9,7 @@
       _company: 'Match Home',
       _notes: 'Procedencia directa Match Home',
       _procedencia: 'MH',
+      _phone: '',
       _isAgent: true
     },
     {
@@ -17,6 +18,7 @@
       _company: 'JGCapital',
       _notes: 'Alianza Sinergia 1 (S1)',
       _procedencia: 'S1',
+      _phone: '',
       _isAgent: true
     },
     {
@@ -25,6 +27,7 @@
       _company: 'AGH Inmobiliaria',
       _notes: 'Alianza Sinergia 1 (S1)',
       _procedencia: 'S1',
+      _phone: '',
       _isAgent: true
     }
   ];
@@ -32,13 +35,25 @@
   /**
    * @type {{
    *   value?: string;
+   *   contactId?: string;
+   *   contactPhone?: string;
+   *   contactName?: string;
+   *   companyName?: string;
+   *   procedencia?: string;
    *   placeholder?: string;
+   *   onSelectContact?: (contact: any) => void;
    *   onSelectProcedencia?: (proc: string) => void;
    * }}
    */
   let {
     value = $bindable(),
+    contactId = $bindable(''),
+    contactPhone = $bindable(''),
+    contactName = $bindable(''),
+    companyName = $bindable(''),
+    procedencia = 'MH',
     placeholder = 'Buscar agente o inmobiliaria...',
+    onSelectContact,
     onSelectProcedencia
   } = $props();
 
@@ -48,6 +63,9 @@
   let isOpen = $state(false);
   let selectedContact = $state(/** @type {any | null} */ (null));
   let inputElement = $state(/** @type {HTMLInputElement | null} */ (null));
+
+  // Determinar si la procedencia seleccionada es Sinergia (requiere obligatoriamente un contacto registrado)
+  let isSynergyMode = $derived(procedencia === 'S1' || procedencia === 'S2' || procedencia === 'S3');
 
   // Load contacts from Firestore on mount
   $effect(() => {
@@ -60,14 +78,20 @@
       const match = contacts.find(c => getContactLabel(c) === value || c._fullName === value || c.id === value);
       if (match) {
         selectedContact = match;
+        contactId = match.id || '';
+        contactPhone = match._phone || '';
+        contactName = match._fullName || '';
+        companyName = match._company || '';
         if (match._procedencia && onSelectProcedencia) {
           onSelectProcedencia(match._procedencia);
         }
       } else if (!selectedContact) {
         selectedContact = {
+          id: contactId || '',
           _fullName: value,
-          _company: '',
-          _procedencia: 'MH',
+          _company: companyName || '',
+          _phone: contactPhone || '',
+          _procedencia: procedencia || 'MH',
           _notes: 'Captador inicial'
         };
       }
@@ -82,14 +106,16 @@
         const data = d.data();
         const fullName = `${data.name || ''} ${data.lastname || ''}`.trim() || data.nombre || data.company || 'Sin nombre';
         const notes = data.notes || data.comContact || data.notas || '';
-        const procedencia = extractProcedenciaFromNotes(notes);
+        const procedenciaExtracted = extractProcedenciaFromNotes(notes);
+        const phone = data.telephon || data.telefono || data.phone || (Array.isArray(data.phoneNumbers) ? data.phoneNumbers[0]?.value : '') || '';
         return {
           id: d.id,
           ...data,
           _fullName: fullName,
           _company: data.company || data.inmobiliaria || '',
+          _phone: phone,
           _notes: notes,
-          _procedencia: procedencia,
+          _procedencia: procedenciaExtracted,
           _isAgent: isAgentContact(data)
         };
       });
@@ -98,8 +124,18 @@
       const combined = [...PINNED_COMPANIES];
       for (const fc of firestoreList) {
         const norm = (fc._company || fc._fullName || '').toLowerCase().replace(/\s+/g, '');
-        const isPinned = PINNED_COMPANIES.some(p => norm.includes(p._fullName.toLowerCase().replace(/\s+/g, '')));
-        if (!isPinned) {
+        const pinnedMatch = combined.find(p => norm.includes(p._fullName.toLowerCase().replace(/\s+/g, '')));
+        if (pinnedMatch) {
+          if (fc._phone && !pinnedMatch._phone) {
+            pinnedMatch._phone = fc._phone;
+          }
+          if (fc.id && !fc.id.startsWith('pinned-')) {
+            pinnedMatch.id = fc.id;
+          }
+          if (fc._company && !pinnedMatch._company) {
+            pinnedMatch._company = fc._company;
+          }
+        } else {
           combined.push(fc);
         }
       }
@@ -160,7 +196,14 @@
   function selectContact(contact) {
     selectedContact = contact;
     value = getContactLabel(contact);
+    contactId = contact.id || '';
+    contactPhone = contact._phone || '';
+    contactName = contact._fullName || '';
+    companyName = contact._company || '';
 
+    if (onSelectContact) {
+      onSelectContact(contact);
+    }
     if (onSelectProcedencia) {
       onSelectProcedencia(contact._procedencia || 'MH');
     }
@@ -172,12 +215,21 @@
     const clean = text.trim();
     if (clean) {
       selectedContact = {
+        id: '',
         _fullName: clean,
         _company: '',
+        _phone: '',
         _procedencia: 'MH',
         _notes: 'Captador externo'
       };
       value = clean;
+      contactId = '';
+      contactPhone = '';
+      contactName = clean;
+      companyName = '';
+      if (onSelectContact) {
+        onSelectContact(selectedContact);
+      }
       if (onSelectProcedencia) {
         onSelectProcedencia('MH');
       }
@@ -189,6 +241,10 @@
   function clearSelection() {
     selectedContact = null;
     value = '';
+    contactId = '';
+    contactPhone = '';
+    contactName = '';
+    companyName = '';
     searchTerm = '';
     isOpen = true;
     setTimeout(() => inputElement?.focus(), 50);
@@ -200,7 +256,7 @@
       e.preventDefault();
       if (filteredContacts.length > 0 && searchTerm) {
         selectContact(filteredContacts[0]);
-      } else if (searchTerm.trim()) {
+      } else if (searchTerm.trim() && !isSynergyMode) {
         setCustomValue(searchTerm);
       }
     } else if (e.key === 'Escape') {
@@ -235,6 +291,9 @@
               {selectedContact._procedencia}
             </span>
           {/if}
+          {#if selectedContact._phone || contactPhone}
+            <span class="selected-phone">📞 {selectedContact._phone || contactPhone}</span>
+          {/if}
         </div>
         {#if selectedContact._notes}
           <span class="selected-sub">📝 {selectedContact._notes}</span>
@@ -250,6 +309,41 @@
       >
         ✕
       </button>
+    </div>
+
+    <!-- Phone input / editor for the selected contact -->
+    <div class="selected-phone-editor">
+      <div class="phone-label-row">
+        <span class="phone-label-text">
+          Teléfono / WhatsApp del captador:
+          {#if isSynergyMode}
+            <span class="phone-required-tag">* Obligatorio para {procedencia}</span>
+          {/if}
+        </span>
+      </div>
+      <div class="phone-input-box" class:has-error={isSynergyMode && (!contactPhone || !contactPhone.trim())}>
+        <span class="phone-addon">📞</span>
+        <input
+          type="tel"
+          class="phone-input"
+          placeholder="Ingresa número de teléfono (ej. 6141234567)..."
+          bind:value={contactPhone}
+        />
+        {#if contactPhone && contactPhone.trim()}
+          <a
+            href="https://wa.me/52{String(contactPhone).replace(/\D/g, '')}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="whatsapp-preview-link"
+            title="Abrir chat de WhatsApp para verificar"
+          >
+            💬 Probar WhatsApp
+          </a>
+        {/if}
+      </div>
+      {#if isSynergyMode && (!contactPhone || !contactPhone.trim())}
+        <span class="phone-error-msg">⚠️ Debes registrar un teléfono o WhatsApp para contactar a este captador de sinergia.</span>
+      {/if}
     </div>
   {:else}
     <!-- Search Input Box -->
@@ -284,8 +378,12 @@
           <div class="dropdown-empty">Cargando agentes inmobiliarios...</div>
         {:else if filteredContacts.length === 0}
           <div class="dropdown-empty">
-            <p>No se encontraron agentes con "{searchTerm}".</p>
-            {#if searchTerm.trim()}
+            <p>No se encontraron contactos registrados con "{searchTerm}".</p>
+            {#if isSynergyMode}
+              <div class="synergy-warning">
+                ⚠️ Las sinergias ({procedencia}) requieren que el contacto esté registrado con su teléfono. Da de alta la inmobiliaria/agente en Contactos primero.
+              </div>
+            {:else if searchTerm.trim()}
               <button
                 type="button"
                 class="btn-add-custom"
@@ -298,8 +396,8 @@
         {:else}
           <div class="contacts-list">
             <div class="list-header">
-              <span>Opciones Principales y Agentes ({filteredContacts.length})</span>
-              {#if searchTerm.trim()}
+              <span>Contactos y Agentes Registrados ({filteredContacts.length})</span>
+              {#if searchTerm.trim() && !isSynergyMode}
                 <button
                   type="button"
                   class="btn-quick-add"
@@ -327,6 +425,9 @@
                     <span class="contact-name">{contact._fullName}</span>
                     {#if contact._company && contact._company !== contact._fullName}
                       <span class="contact-company">🏢 {contact._company}</span>
+                    {/if}
+                    {#if contact._phone}
+                      <span class="contact-phone">📞 {contact._phone}</span>
                     {/if}
                     {#if contact._procedencia}
                       <span class="proc-badge proc-{contact._procedencia.toLowerCase()}">
@@ -428,6 +529,94 @@
   .btn-clear:hover {
     color: var(--error, #f87171);
     background: rgba(248, 113, 113, 0.1);
+  }
+
+  /* Phone Editor below selected contact */
+  .selected-phone-editor {
+    margin-top: 0.6rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .phone-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .phone-label-text {
+    font-size: 0.78rem;
+    color: var(--text-secondary, #94a3b8);
+    font-weight: 500;
+  }
+
+  .phone-required-tag {
+    color: #f59e0b;
+    font-size: 0.75rem;
+    font-weight: 600;
+    margin-left: 0.35rem;
+  }
+
+  .phone-input-box {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: #18182b;
+    border: 1px solid rgba(99, 102, 241, 0.25);
+    border-radius: var(--radius-sm, 0.45rem);
+    padding: 0.45rem 0.75rem;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .phone-input-box:focus-within {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+  }
+
+  .phone-input-box.has-error {
+    border-color: #ef4444;
+    background: rgba(239, 68, 68, 0.05);
+  }
+
+  .phone-addon {
+    font-size: 0.85rem;
+    color: #a5b4fc;
+    user-select: none;
+  }
+
+  .phone-input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text-primary, #f1f5f9);
+    font-size: 0.88rem;
+    font-family: inherit;
+  }
+
+  .whatsapp-preview-link {
+    font-size: 0.78rem;
+    color: #22c55e;
+    background: rgba(34, 197, 94, 0.12);
+    border: 1px solid rgba(34, 197, 94, 0.25);
+    padding: 0.2rem 0.55rem;
+    border-radius: 9999px;
+    text-decoration: none;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: background 0.15s ease, transform 0.15s ease;
+  }
+
+  .whatsapp-preview-link:hover {
+    background: rgba(34, 197, 94, 0.25);
+    transform: translateY(-1px);
+  }
+
+  .phone-error-msg {
+    font-size: 0.74rem;
+    color: #f87171;
+    line-height: 1.3;
   }
 
   /* Search Box */
@@ -623,6 +812,37 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     margin-top: 0.15rem;
+  }
+
+  .selected-phone {
+    font-size: 0.75rem;
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    padding: 0.1rem 0.4rem;
+    border-radius: 0.25rem;
+    font-family: monospace;
+  }
+
+  .contact-phone {
+    font-size: 0.75rem;
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.1);
+    padding: 0.08rem 0.35rem;
+    border-radius: 0.2rem;
+    font-family: monospace;
+  }
+
+  .synergy-warning {
+    margin-top: 0.5rem;
+    padding: 0.6rem 0.8rem;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    border-radius: 0.35rem;
+    color: #fbbf24;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    text-align: left;
   }
 
   .btn-add-custom, .btn-quick-add {

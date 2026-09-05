@@ -2,7 +2,7 @@
   import '../app.css';
   import { page } from '$app/stores';
   import { goto } from '$app/navigation';
-  import { auth } from '$lib/firebase/client';
+  import { auth, isSandbox, currentProjectId } from '$lib/firebase/client';
   import {
     onAuthStateChanged,
     signOut,
@@ -214,6 +214,19 @@
 
     <!-- PAGE CONTENT -->
     <main class="main-content">
+      {#if isSandbox}
+        <div class="sandbox-banner">
+          <div class="sandbox-left">
+            <span class="sandbox-pill">🧪 MODO SANDBOX ACTIVO</span>
+            <span class="sandbox-desc">
+              Conectado a <strong>{currentProjectId}</strong>. Las propiedades creadas o editadas aquí no afectarán la base oficial de producción.
+            </span>
+          </div>
+          <a href="/herramientas" class="sandbox-sync-link">
+            🔄 Sincronizar Espejo
+          </a>
+        </div>
+      {/if}
       {@render children()}
     </main>
   </div>
@@ -374,5 +387,79 @@
     background: rgba(255, 255, 255, 0.09);
     border-color: rgba(99, 102, 241, 0.4);
     transform: translateY(-1px);
+  }
+
+  /* === SANDBOX BANNER === */
+  .sandbox-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.65rem 1.25rem;
+    margin-bottom: 1.5rem;
+    background: linear-gradient(90deg, rgba(245, 158, 11, 0.15) 0%, rgba(217, 119, 6, 0.1) 100%);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    border-radius: var(--radius-md, 0.75rem);
+    backdrop-filter: blur(10px);
+    animation: fadeIn 0.3s ease-out;
+  }
+
+  .sandbox-left {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .sandbox-pill {
+    background: #f59e0b;
+    color: #1c1917;
+    font-size: 0.72rem;
+    font-weight: 800;
+    padding: 0.2rem 0.6rem;
+    border-radius: 9999px;
+    letter-spacing: 0.04em;
+    box-shadow: 0 2px 8px rgba(245, 158, 11, 0.4);
+  }
+
+  .sandbox-desc {
+    color: #fde68a;
+    font-size: 0.82rem;
+  }
+
+  .sandbox-desc strong {
+    color: #ffffff;
+    font-family: monospace;
+    background: rgba(0, 0, 0, 0.25);
+    padding: 0.1rem 0.35rem;
+    border-radius: 4px;
+  }
+
+  .sandbox-sync-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #fde68a;
+    background: rgba(245, 158, 11, 0.2);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-sm, 0.45rem);
+    text-decoration: none;
+    white-space: nowrap;
+    transition: all 0.2s ease;
+  }
+
+  .sandbox-sync-link:hover {
+    background: #f59e0b;
+    color: #1c1917;
+    transform: translateY(-1px);
+    box-shadow: 0 2px 10px rgba(245, 158, 11, 0.3);
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
   }
 </style>

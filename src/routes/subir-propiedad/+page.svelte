@@ -7,6 +7,8 @@
     query,
     where,
     getDocs,
+    doc,
+    updateDoc,
   } from 'firebase/firestore';
   import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
   import ImageUploader from '$lib/components/ImageUploader.svelte';
@@ -17,7 +19,7 @@
   let isSubmitting = $state(false);
   /** @type {string | null} */ let uploadStatus = $state(null);
   /** @type {string | null} */ let uploadError = $state(null);
-  /** @type {{ clavePropiedad: string; titulo: string; procedenciaNombre: string; idCompaniaCaptadora?: string } | null} */
+  /** @type {{ clavePropiedad: string; titulo: string; procedenciaNombre: string; idCompaniaCaptadora?: string; telefonoContactoCaptador?: string } | null} */
   let lastSavedProperty = $state(null);
   /** @type {File[]} */ let selectedImages = $state([]);
   /** @type {HTMLFormElement | null} */ let formElement = $state(null);
@@ -31,6 +33,10 @@
   const formData = $state({
     procedencia: 'MH',
     idCompaniaCaptadora: 'Match Home',
+    idContactoCaptador: 'pinned-mh',
+    nombreContactoCaptador: 'Match Home',
+    companiaCaptadora: 'Match Home',
+    telefonoContactoCaptador: '',
     tipoOperacion: 'Venta',
     tipoPropiedad: 'Casa',
     amenidades: []
@@ -271,6 +277,10 @@
     });
     formData.procedencia = 'MH';
     formData.idCompaniaCaptadora = 'Match Home';
+    formData.idContactoCaptador = 'pinned-mh';
+    formData.nombreContactoCaptador = 'Match Home';
+    formData.companiaCaptadora = 'Match Home';
+    formData.telefonoContactoCaptador = '';
     formData.tipoOperacion = 'Venta';
     formData.tipoPropiedad = 'Casa';
     formData.amenidades = [];
@@ -285,7 +295,6 @@
     uploadError = null;
 
     try {
-      uploadStatus = 'Generando clave con procedencia...';
       const procedenciaCode = formData.procedencia || 'MH';
       const procedenciaLabels = {
         'MH': 'Match Home (MH)',
@@ -294,7 +303,24 @@
         'S3': 'Sinergia 3 (S3)',
       };
       const procedenciaNombre = procedenciaLabels[procedenciaCode] ?? procedenciaCode;
+      const isSynergy = procedenciaCode === 'S1' || procedenciaCode === 'S2' || procedenciaCode === 'S3';
+
+      // VALIDACIÓN ESTRICTA DE SINERGIA: Debe tener contacto registrado y teléfono
+      if (isSynergy) {
+        if (!formData.idContactoCaptador || formData.idContactoCaptador.startsWith('pinned-mh')) {
+          throw new Error(`Para una propiedad de sinergia (${procedenciaCode}), debes seleccionar un contacto o inmobiliaria registrada en el catálogo de Contactos.`);
+        }
+        if (!formData.telefonoContactoCaptador || String(formData.telefonoContactoCaptador).trim() === '') {
+          throw new Error(`El contacto o inmobiliaria seleccionada (${formData.idCompaniaCaptadora || formData.nombreContactoCaptador || 'Sinergia'}) no tiene registrado un número de teléfono. Por favor añade su teléfono en Contactos para poder asignarle la propiedad.`);
+        }
+      }
+
+      uploadStatus = 'Generando clave con procedencia...';
       const idCompaniaCaptadora = formData.idCompaniaCaptadora ? String(formData.idCompaniaCaptadora).trim() : '';
+      const idContactoCaptador = formData.idContactoCaptador ? String(formData.idContactoCaptador).trim() : '';
+      const telefonoContactoCaptador = formData.telefonoContactoCaptador ? String(formData.telefonoContactoCaptador).trim() : '';
+      const nombreContactoCaptador = formData.nombreContactoCaptador ? String(formData.nombreContactoCaptador).trim() : '';
+      const companiaCaptadora = formData.companiaCaptadora ? String(formData.companiaCaptadora).trim() : idCompaniaCaptadora;
       const clavePropiedad = await generatePropertyKey(procedenciaCode);
 
       const imageUrls = [];
@@ -321,13 +347,19 @@
         ...formData,
         clavePropiedad,
         public_id: clavePropiedad,
-        easybroker_id: clavePropiedad,
-        source: 'manual',
+        // NO asignar easybroker_id ficticio para evitar falsos positivos en los filtros de EasyBroker
+        easybroker_id: null,
+        source: isSynergy ? 'synergy' : 'manual',
+        sourceName: isSynergy ? `Sinergia (${procedenciaCode}) - ${companiaCaptadora || nombreContactoCaptador}` : 'Match Home (Captura Manual)',
 
         procedencia: procedenciaCode,
         procedenciaNombre,
         idCompaniaCaptadora,
-        companiaCaptadora: idCompaniaCaptadora,
+        companiaCaptadora,
+        idContactoCaptador,
+        nombreContactoCaptador,
+        telefonoContactoCaptador,
+        contactId: idContactoCaptador, // Compatibilidad con vistas de contactos y relaciones
 
         title: formData.titulo ?? '',
         description: formData.descripcion ?? '',
@@ -378,11 +410,26 @@
         syncedAt: serverTimestamp(),
       });
 
+      // Si el contacto existe en Firestore y se capturó teléfono, actualizar el contacto para enriquecer el CRM
+      if (idContactoCaptador && !idContactoCaptador.startsWith('pinned-') && telefonoContactoCaptador) {
+        try {
+          const contactRef = doc(db, 'contacts', idContactoCaptador);
+          await updateDoc(contactRef, {
+            telephon: telefonoContactoCaptador,
+            telefono: telefonoContactoCaptador,
+            updatedAt: serverTimestamp()
+          });
+        } catch (e) {
+          console.warn('No se pudo actualizar el teléfono en el contacto de Firestore:', e);
+        }
+      }
+
       lastSavedProperty = {
         clavePropiedad,
         titulo: formData.titulo || 'Sin título',
         procedenciaNombre,
-        idCompaniaCaptadora,
+        idCompaniaCaptadora: companiaCaptadora || idCompaniaCaptadora,
+        telefonoContactoCaptador,
       };
       uploadStatus = `¡Propiedad subida exitosamente! Clave: ${clavePropiedad}`;
 
@@ -432,6 +479,11 @@
             {#if field.type === 'contact-select'}
               <ContactSelector
                 bind:value={formData[field.name]}
+                bind:contactId={formData.idContactoCaptador}
+                bind:contactPhone={formData.telefonoContactoCaptador}
+                bind:contactName={formData.nombreContactoCaptador}
+                bind:companyName={formData.companiaCaptadora}
+                procedencia={formData.procedencia}
                 placeholder={field.placeholder}
                 onSelectProcedencia={(proc) => {
                   formData.procedencia = proc;
@@ -542,6 +594,9 @@
               <span class="badge-procedencia">{lastSavedProperty.procedenciaNombre}</span>
               {#if lastSavedProperty.idCompaniaCaptadora}
                 <span class="badge-compania">🏢 {lastSavedProperty.idCompaniaCaptadora}</span>
+              {/if}
+              {#if lastSavedProperty.telefonoContactoCaptador}
+                <span class="badge-telefono">📞 {lastSavedProperty.telefonoContactoCaptador}</span>
               {/if}
             </div>
             <p class="detail-title">{lastSavedProperty.titulo}</p>
@@ -764,6 +819,17 @@
     color: #fbbf24;
     border: 1px solid rgba(245, 158, 11, 0.3);
     border-radius: 0.25rem;
+  }
+
+  .badge-telefono {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.2rem 0.55rem;
+    background: rgba(56, 189, 248, 0.15);
+    color: #38bdf8;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 0.25rem;
+    font-family: monospace;
   }
 
   .detail-title {
