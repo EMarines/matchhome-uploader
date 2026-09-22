@@ -48,6 +48,7 @@ export async function POST({ request }) {
       construccion = '',
       condicion = '',
       amenidades = [],
+      tituloPrevio = '',
       descripcionPrevia = '',
       companiaCaptadora = ''
     } = body;
@@ -81,6 +82,7 @@ export async function POST({ request }) {
       condicion ? `Estado de conservación: ${condicion}` : null,
       amenidadesList ? `Amenidades / Tags seleccionadas: ${amenidadesList}` : null,
       companiaCaptadora ? `Captada por: ${companiaCaptadora}` : null,
+      tituloPrevio ? `Título previo/borrador ingresado por el asesor:\n"${tituloPrevio}"` : null,
       descripcionPrevia ? `Notas o borrador previo ingresado por el asesor:\n"${descripcionPrevia}"` : null
     ].filter(Boolean).join('\n');
 
@@ -106,8 +108,9 @@ REGLAS PARA LA DESCRIPCIÓN:
    - Equipamiento y amenidades destacadas.
    - Ventajas del entorno y conectividad de la colonia.
    - Llamado a la acción (CTA) para coordinar cita.
-3. CONSERVA NOTAS PREVIAS:
-   - Incluye cualquier detalle o especificación dada en el borrador previo del asesor.
+3. SINTETIZA NOTAS PREVIAS (SIN REPETIR NI DUPLICAR):
+   - Si se proporcionan notas o borrador previo del asesor, integra sus detalles técnicos u organizativos de forma limpia dentro del texto general.
+   - PROHIBIDO copiar y pegar bloques enteros del borrador previo o adjuntarlos al final bajo "Detalles adicionales". La nueva propuesta debe reemplazar por completo el texto anterior.
 4. FORMATO Y LÍMITE DE CARACTERES (OBLIGATORIO):
    - Tono sofisticado, profesional y vendedor.
    - Usa saltos de línea y viñetas para lectura ágil.
